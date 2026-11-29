@@ -97,7 +97,7 @@ The set lives only in memory and is discarded when the run ends.
 | Runtime | Node.js ≥ 22 (built-in `fetch`) |
 | Language | JavaScript (ES modules) |
 | Terminal UI | [`@inquirer/prompts`](https://www.npmjs.com/package/@inquirer/prompts) for menus, `chalk` for colour, `ora` for spinners, `cli-table3` for tables |
-| Browser automation | [`playwright`](https://playwright.dev/) (Chromium, persistent context) |
+| Browser automation | [`playwright`](https://playwright.dev/) (system Chrome with persistent context; bundled Chromium fallback) |
 | Data source | Codeforces public API (`https://codeforces.com/api/`) |
 | Config storage | A single JSON file in the user's home directory |
 | Secrets | `.env` file (loaded with `dotenv`) |
@@ -109,6 +109,7 @@ The set lives only in memory and is discarded when the run ends.
 ## Requirements
 
 - Node.js **22 or newer** (required by the current TUI dependencies: `chalk` 6 and `ora` 10)
+- Google Chrome installed (recommended). If it is missing, Dajyu falls back to Playwright's bundled Chromium.
 - A Codeforces account that is a **manager/admin of the target group** (required to add contests to it)
 - Internet access to `codeforces.com`
 - *(Optional)* A Groq API key for the Analysis feature (a Gemini key is optional and used as fallback)
@@ -121,8 +122,8 @@ The set lives only in memory and is discarded when the run ends.
 git clone <your-repo-url> dajyu
 cd dajyu
 npm install
-npx playwright install chromium
-cp .env.example .env   # then fill in optional AI keys
+npx playwright install chromium   # only needed if Google Chrome is not installed
+cp .env.example .env              # then fill in optional AI keys
 ```
 
 Run it:
@@ -217,7 +218,7 @@ Groq is tried first; if it is unavailable, rate-limited, or returns an error, th
 | Field | Type | Description |
 |---|---|---|
 | `handle` | string | Your Codeforces handle. Used to verify the browser session. |
-| `groupCode` | string | The group's code from its URL: `codeforces.com/group/<groupCode>`. |
+| `groupCode` | string | The group's code from its URL: `codeforces.com/group/<groupCode>`. A group **name** (e.g. `chole_bhature`) is also accepted and resolved to the real code on startup. |
 | `participantSource` | `"groupMembers"` \| `"registrants"` | Who counts as a participant. `groupMembers` (default) scrapes the group's member list, which naturally covers people who join late. |
 | `problemCount` | number | Number of problems per mashup. Must equal `ratings.length`. |
 | `ratings` | number[] | Target rating per slot, in order (slot A, B, C…). Ratings are multiples of 100. |
@@ -253,10 +254,11 @@ $ dajyu
 
 ### First run
 
-1. The tool opens a Chromium window with a persistent profile.
-2. If you are not logged in, log in to Codeforces in that window and press **Enter** in the terminal.
-3. If the wrong account is logged in, log out, log in with the configured handle, and press **Enter**.
-4. The session is saved. Later runs reuse it with no login needed.
+1. If `handle` or `groupCode` is empty, Dajyu asks for them and saves them to `~/.dajyu/config.json`.
+2. The tool opens a Google Chrome window with a persistent profile.
+3. If you are not logged in, log in to Codeforces in that window and press **Enter** in the terminal. Keep the browser window open.
+4. If the wrong account is logged in, log out, log in with the configured handle, and press **Enter**.
+5. The session is saved. Later runs reuse it with no login needed.
 
 ---
 
@@ -271,7 +273,10 @@ load config ─► launch persistent browser ─► open codeforces.com
         ├─ mismatch  → prompt "Logged in as X, expected Y. Switch accounts."
         └─ match     → open /group/<code>/contests
                          ├─ manager controls visible → OK
-                         └─ not visible → error: "No manager access to group"
+                         ├─ group not found → search your profile's Groups tab
+                         │   and the public group directory by name, retry
+                         │   with the real code (and save it to config)
+                         └─ group opens, controls missing → error: "not a manager"
 ```
 
 ### 2. Create Mashup
@@ -498,7 +503,8 @@ All calls go through one queue that enforces **≥ 2 s between requests**. On HT
 | `openSession()` | `chromium.launchPersistentContext(profileDir, { headless: false })` |
 | `getLoggedInHandle(page)` | Reads the handle from the header; `null` if logged out |
 | `ensureCorrectAccount(page, handle)` | Loops with prompts until the right account is logged in |
-| `ensureGroupAccess(page, groupCode)` | Confirms manager controls are present on the group page |
+| `ensureGroupAccess(page, groupCode)` | Confirms manager controls are present; resolves a group name to its real code and returns `{ code, name, page }` |
+| `resolveGroupCode(page, name)` | Searches your profile's Groups tab (`/groups/with/<handle>`) then the public group directory for an exact name/code match |
 
 ### `browser/group.js`
 
@@ -549,6 +555,8 @@ Mashups in a private group are generally **not visible** through public API meth
 ## Browser Automation (Playwright)
 
 - Uses a **persistent context**, so your login survives between runs. Credentials are never stored by the tool.
+- Prefers **installed Google Chrome** over Playwright's bundled Chromium and removes the automation flag, because Codeforces' bot check blocks the bundled/headless browser. Headed mode is required for the same reason.
+- Waits for the "security verification" interstitial to clear before reading the page. If it does not clear, complete it in the browser window.
 - Runs **headed** by default, so you can see what's happening and log in when needed. Headless mode can be enabled once the session is stable.
 - Selectors are kept in one place per module so Codeforces UI changes are easy to fix.
 - Every write action (create, add to group, replace) is followed by a **read-back verification**. If what's on Codeforces doesn't match what was intended, the tool reports the mismatch and stops.
@@ -642,6 +650,8 @@ npm test
 | Problem | Fix |
 |---|---|
 | "No manager access to group" | Make sure your account is a manager of the group and `groupCode` is correct. |
+| "Could not find a group named or coded …" | A group's **name** is not its URL **code**. Open the group on Codeforces and copy the code from `codeforces.com/group/<code>/…` into `groupCode`. If the group is private, this account must be a member. |
+| Stuck on "Performing security verification" | Complete the check in the browser window. Make sure Google Chrome is installed (Dajyu uses it instead of bundled Chromium), keep the browser headed, and avoid VPN/datacenter IPs. If it keeps looping, close Dajyu and delete `~/.dajyu/browser-profile/`, then log in again. |
 | Login keeps being requested | Delete `~/.dajyu/browser-profile/` and log in again. |
 | "Call limit exceeded" repeatedly | Another tool is using the API from your IP. Wait a minute and retry. |
 | `PoolExhaustedError` at a rating | Loosen tag filters, lower `minContestId`, or pick a nearby rating. |

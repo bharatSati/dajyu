@@ -36,6 +36,20 @@ function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+/** Accept a bare handle, "@handle", or a profile URL. */
+export function normalizeHandle(value) {
+  const trimmed = String(value ?? '').trim().replace(/^@/, '');
+  const match = trimmed.match(/\/profile\/([^/?#]+)/i);
+  return match ? match[1] : trimmed;
+}
+
+/** Accept a bare group code or a codeforces.com/group/<code> URL. */
+export function normalizeGroupCode(value) {
+  const trimmed = String(value ?? '').trim();
+  const match = trimmed.match(/\/group\/([^/?#]+)/i);
+  return (match ? match[1] : trimmed).replace(/\/+$/, '');
+}
+
 function mergeDefaults(defaults, value) {
   if (!isPlainObject(defaults) || !isPlainObject(value)) {
     return value === undefined ? defaults : value;
@@ -74,6 +88,14 @@ export function validateConfig(config) {
 
   if (!['groupMembers', 'registrants'].includes(config.participantSource)) {
     errors.push('participantSource must be "groupMembers" or "registrants"');
+  }
+
+  if (config.handle !== undefined && typeof config.handle !== 'string') {
+    errors.push('handle must be a string');
+  }
+
+  if (config.groupCode !== undefined && typeof config.groupCode !== 'string') {
+    errors.push('groupCode must be a string');
   }
 
   if (!Number.isInteger(config.mashup?.durationMinutes) || config.mashup.durationMinutes < 1) {

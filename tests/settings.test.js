@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { DEFAULT_CONFIG, validateConfig } from '../src/config/settings.js';
+import { DEFAULT_CONFIG, normalizeGroupCode, normalizeHandle, validateConfig } from '../src/config/settings.js';
 
 test('default config is valid', () => {
   assert.deepEqual(validateConfig(structuredClone(DEFAULT_CONFIG)), []);
@@ -31,4 +31,11 @@ test('AI uses groq with gemini fallback', () => {
 
   config.ai.fallbackProvider = 'anthropic';
   assert.match(validateConfig(config).join('\n'), /fallbackProvider must be "gemini"/);
+});
+
+test('handles and group codes are normalised', () => {
+  assert.equal(normalizeHandle('  @Tourist '), 'Tourist');
+  assert.equal(normalizeHandle('https://codeforces.com/profile/Benq'), 'Benq');
+  assert.equal(normalizeGroupCode('https://codeforces.com/group/AbCdEf1234/'), 'AbCdEf1234');
+  assert.equal(normalizeGroupCode(' AbCdEf1234 '), 'AbCdEf1234');
 });
