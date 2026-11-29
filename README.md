@@ -94,23 +94,24 @@ The set lives only in memory and is discarded when the run ends.
 
 | Concern | Choice |
 |---|---|
-| Runtime | Node.js ≥ 18 (built-in `fetch`) |
+| Runtime | Node.js ≥ 22 (built-in `fetch`) |
 | Language | JavaScript (ES modules) |
 | Terminal UI | [`@inquirer/prompts`](https://www.npmjs.com/package/@inquirer/prompts) for menus, `chalk` for colour, `ora` for spinners, `cli-table3` for tables |
 | Browser automation | [`playwright`](https://playwright.dev/) (Chromium, persistent context) |
 | Data source | Codeforces public API (`https://codeforces.com/api/`) |
 | Config storage | A single JSON file in the user's home directory |
-| AI (optional) | Any LLM SDK (e.g. `@anthropic-ai/sdk` or `openai`) |
+| Secrets | `.env` file (loaded with `dotenv`) |
+| AI (optional) | Groq (`groq-sdk`) with automatic Gemini fallback (`@google/genai`) |
 | Tests | `node:test` (built-in) |
 
 ---
 
 ## Requirements
 
-- Node.js **18 or newer**
+- Node.js **22 or newer** (required by the current TUI dependencies: `chalk` 6 and `ora` 10)
 - A Codeforces account that is a **manager/admin of the target group** (required to add contests to it)
 - Internet access to `codeforces.com`
-- *(Optional)* An LLM API key for the Analysis feature
+- *(Optional)* A Groq API key for the Analysis feature (a Gemini key is optional and used as fallback)
 
 ---
 
@@ -121,6 +122,7 @@ git clone <your-repo-url> dajyu
 cd dajyu
 npm install
 npx playwright install chromium
+cp .env.example .env   # then fill in optional AI keys
 ```
 
 Run it:
@@ -140,9 +142,9 @@ dajyu
   "bin": { "dajyu": "./src/index.js" },
   "scripts": {
     "start": "node src/index.js",
-    "test": "node --test tests/"
+    "test": "node --test \"tests/**/*.test.js\""
   },
-  "engines": { "node": ">=18" }
+  "engines": { "node": ">=22" }
 }
 ```
 
@@ -161,6 +163,22 @@ The Playwright browser profile (your logged-in session) is stored at:
 ```
 ~/.dajyu/browser-profile/
 ```
+
+### Environment file (`.env`)
+
+Secrets are **not** stored in `config.json`. They live in a `.env` file in the project root, which is loaded at startup with `dotenv` and is git-ignored:
+
+```bash
+cp .env.example .env
+```
+
+```dotenv
+# .env
+GROQ_API_KEY=gsk_...
+GEMINI_API_KEY=AIza...
+```
+
+Groq is tried first; if it is unavailable, rate-limited, or returns an error, the request is retried with Gemini. Only the variables named by `ai.apiKeyEnv` and `ai.fallbackApiKeyEnv` are read. All non-secret settings (handle, group, ratings, …) stay in `config.json` below.
 
 ### Example `config.json`
 
@@ -184,8 +202,12 @@ The Playwright browser profile (your logged-in session) is stored at:
   },
   "ai": {
     "enabled": false,
-    "provider": "anthropic",
-    "apiKeyEnv": "ANTHROPIC_API_KEY"
+    "provider": "groq",
+    "fallbackProvider": "gemini",
+    "model": "openai/gpt-oss-120b",
+    "fallbackModel": "gemini-3.8-flash",
+    "apiKeyEnv": "GROQ_API_KEY",
+    "fallbackApiKeyEnv": "GEMINI_API_KEY"
   }
 }
 ```
@@ -206,7 +228,7 @@ The Playwright browser profile (your logged-in session) is stored at:
 | `ignoreHandles` | string[] | Handles whose solves are **not** counted (typically yourself, the setter). |
 | `mashup.titleTemplate` | string | Title for new mashups; `{n}` is replaced with the next number found in the group. |
 | `mashup.durationMinutes` | number | Mashup duration. |
-| `ai.*` | object | Optional AI analysis settings. The API key is read from the named environment variable and is never stored in the file. |
+| `ai.*` | object | Optional AI analysis settings. Groq is the primary provider and Gemini is used automatically if a Groq request fails. API keys are read from the named environment variables and are never stored in the file. |
 
 All settings can be edited from the **Settings** menu inside the tool.
 
@@ -448,6 +470,7 @@ dajyu/
 │   ├── pool.test.js
 │   ├── selector.test.js
 │   └── fixtures/                # Sample API responses
+├── .env.example                 # Template for local secrets (AI keys)
 ├── package.json
 └── README.md
 ```
@@ -537,6 +560,8 @@ Mashups in a private group are generally **not visible** through public API meth
 
 **Purpose:** advice only. The AI never creates, edits or replaces anything.
 
+**Providers:** Groq (`openai/gpt-oss-120b` by default) is the primary provider. If a Groq request fails, the tool automatically retries with Gemini (`gemini-3.8-flash` by default). Both the model IDs and the environment variable names are configurable under `ai` in `config.json`.
+
 The model is given a compact JSON summary:
 
 ```json
@@ -559,7 +584,7 @@ Example questions:
 - How many problems fit a 90-minute contest?
 - What would you improve?
 
-To enable it, set `ai.enabled = true` and export the API key environment variable named in `ai.apiKeyEnv`.
+To enable it, set `ai.enabled = true` and put the Groq API key in `.env` as `GROQ_API_KEY`. Add `GEMINI_API_KEY` too if you want the fallback to be available.
 
 ---
 

@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { DEFAULT_CONFIG, validateConfig } from '../src/config/settings.js';
+
+test('default config is valid', () => {
+  assert.deepEqual(validateConfig(structuredClone(DEFAULT_CONFIG)), []);
+});
+
+test('problemCount must match ratings.length', () => {
+  const config = { ...structuredClone(DEFAULT_CONFIG), problemCount: 4 };
+  assert.match(validateConfig(config).join('\n'), /problemCount must equal ratings\.length/);
+});
+
+test('ratings must be multiples of 100 between 800 and 3500', () => {
+  const config = { ...structuredClone(DEFAULT_CONFIG), problemCount: 2, ratings: [1250, 3600] };
+  const errors = validateConfig(config).join('\n');
+  assert.match(errors, /invalid rating 1250/);
+  assert.match(errors, /invalid rating 3600/);
+});
+
+test('participantSource is restricted to known values', () => {
+  const config = { ...structuredClone(DEFAULT_CONFIG), participantSource: 'everyone' };
+  assert.match(validateConfig(config).join('\n'), /participantSource/);
+});
+
+test('AI uses groq with gemini fallback', () => {
+  const config = structuredClone(DEFAULT_CONFIG);
+  config.ai.enabled = true;
+  assert.deepEqual(validateConfig(config), []);
+
+  config.ai.fallbackProvider = 'anthropic';
+  assert.match(validateConfig(config).join('\n'), /fallbackProvider must be "gemini"/);
+});
