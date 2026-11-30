@@ -2,7 +2,7 @@
 
 > **Dajyu** is a Codeforces mashup bot: a lightweight, terminal-based CF Mashup Manager.
 
-A lightweight, terminal-based tool that **creates, schedules and maintains Codeforces mashup contests**. Create builds an empty mashup, adds it to the configured group and schedules it at 23:00 local time (or the next day if 23:00 has passed). Check then reads the contest's registrants, builds a ban hash from their solves and swaps out any problem somebody has already solved.
+A lightweight, terminal-based tool that **creates, schedules and maintains Codeforces mashup contests**. Create builds an empty mashup, adds it to the configured group and schedules it at 23:00 local time (or the next day if 23:00 has passed). Check then reads the contest's registrants *and the contest creator*, builds a ban hash from their solves and swaps out any problem somebody has already solved.
 
 Built with **Node.js**, **Playwright** (authenticated browser automation) and the **Codeforces API**. There is no database and no contest history: Codeforces is the single source of truth.
 
@@ -20,7 +20,7 @@ Built with **Node.js**, **Playwright** (authenticated browser automation) and th
 8. [Usage](#usage)
 9. [Workflows in Detail](#workflows-in-detail)
 10. [The Algorithm](#the-algorithm)
-11. [Problem Identity: The Name-Key Rule](#problem-identity-the-name-key-rule)
+11. [Problem Identity: Exact Code First](#problem-identity-exact-code-first)
 12. [Project Structure](#project-structure)
 13. [Module Reference](#module-reference)
 14. [Codeforces API Usage and Rate Limits](#codeforces-api-usage-and-rate-limits)
@@ -54,7 +54,7 @@ Dajyu automates creation, adding, scheduling and the fairness check. Create make
 |---|---|
 | **Session check** | On startup, verifies you are logged in to the correct Codeforces account and can manage the configured group. |
 | **Create mashup** | Creates an **empty** mashup (no problems yet), adds it to the group, schedules it at 23:00 local time (today or tomorrow if 23:00 has passed), and returns the group link to share. No `user.status` calls are made. |
-| **Check mashups** | Reads the latest (or chosen) mashup's **registrants**, builds the ban hash from their accepted submissions (keeping each problem's rating), replaces every problem someone solved with an unsolved problem of the **same rating**, fills missing slots up to `DAJYU_PROBLEM_COUNT`, then verifies the result. |
+| **Check mashups** | Reads the latest (or chosen) mashup's **registrants plus the contest creator**, builds the ban hash from their accepted submissions (keeping each problem's rating), replaces every problem someone solved with an unsolved problem of the **same rating**, fills missing slots up to `DAJYU_PROBLEM_COUNT`, then verifies the result. |
 | **AI analysis** *(optional)* | *(planned)* Ask questions about a mashup's difficulty curve, duration, balance and more. Advisory only: it never changes contests. |
 | **Settings** | Handle, group, problem count, per-slot ratings, tags and exclusions. Currently edited in `.env` (the interactive Settings menu is still on the roadmap). |
 
@@ -69,17 +69,18 @@ The fairness engine — used by Check — works differently:
 > **Fetch everything once, put it into a hash set (`banned`), and only ever pick from problems not in that set.**
 
 ```
-participants ──► user.status (1 call each) ──► banned = Map<problemKey, rating>
+participants ──► user.status (1 call each) ──► banned = exact code + (name, rating) alias
 problemset.problems (1 call) ──► pool[rating] = all problems − banned
 ```
 
 After that:
 
-- Checking a problem is `banned.has(key)`, which is **O(1)**.
+- Checking a problem is `isBanned(banned, problem)`, which is **O(1)** (exact code, then name+rating alias).
 - The ban hash also stores each solved problem's **rating**, so a banned problem is replaced by a clean problem of the same difficulty.
 - A replacement is `pool[rating].pop()`, which is **O(1)** and **guaranteed clean**, so there is no re-checking and no retry loop.
+- Distinct problems that share a title are **not** conflated. A same-titled problem with another rating stays in the pool, and only the exact solved copy (or its same-name, same-rating Div1/Div2 copy) is banned.
 
-The ban hash is rebuilt from scratch on every Check, from the contest's **current registrants**, so people who registered since last time are included automatically and newly solved problems are caught. It lives only in memory and is discarded when the run ends.
+The ban hash is rebuilt from scratch on every Check, from the contest's **current registrants plus the contest creator** (`DAJYU_HANDLE`), so people who registered since last time and the creator's own solves are included automatically and newly solved problems are caught. The creator is always included even though a manager normally does not appear in the registrants list. It lives only in memory and is discarded when the run ends.
 
 **API cost for a fairness run:** `P + 1` calls (P = number of participants), no matter how many problems or replacements there are. **Create currently costs 0 API calls.**
 
@@ -195,9 +196,9 @@ GEMINI_API_KEY=AIza...
 
 | Variable | Default | Description |
 |---|---|---|
-| `DAJYU_HANDLE` | *(required)* | Codeforces handle that must be logged in. If the browser is logged in as someone else, Dajyu warns and waits for you to switch. |
+| `DAJYU_HANDLE` | *(required)* | Codeforces handle that must be logged in. If the browser is logged in as someone else, Dajyu warns and waits for you to switch. It is also always included in Check's ban hash, because the contest creator usually does not appear in the registrants list. |
 | `DAJYU_GROUP` | *(required)* | Group **name** or URL code. Names are resolved to the real code (e.g. `3VfsRQbsMi`) on startup. |
-| `DAJYU_PARTICIPANT_SOURCE` | `registrants` | `registrants` (the contest's own registrants) or `groupMembers`. Used by Check. |
+| `DAJYU_PARTICIPANT_SOURCE` | `registrants` | `registrants` (the contest's own registrants) or `groupMembers`. The creator (`DAJYU_HANDLE`) is always added on top. Used by Check. |
 | `DAJYU_CHECK_CONTEST` | *(empty)* | Contest to check. Accepts a contest id or part of a title. Empty falls back to `check.contest`; when that is empty too, Check uses the latest/top contest in the group. |
 | `DAJYU_CHECK_FILL_MISSING` | `true` | Add problems until the mashup reaches `DAJYU_PROBLEM_COUNT`. |
 | `DAJYU_RATINGS` | `800,900,1000,1100,1200,1300,1400,1500,1600,1700` | Problem-selection defaults: one target rating per slot, comma separated. Not used by Create (which adds no problems). |
@@ -252,7 +253,7 @@ GEMINI_API_KEY=AIza...
 |---|---|---|---|
 | `DAJYU_HANDLE` | `handle` | string | Your Codeforces handle. Used to verify the browser session and as the `{handle}` title placeholder. |
 | `DAJYU_GROUP` | `groupCode` | string | The group's code from its URL: `codeforces.com/group/<groupCode>`. A group **name** (e.g. `chole_bhature`) is also accepted and resolved to the real code on startup. |
-| `DAJYU_PARTICIPANT_SOURCE` | `participantSource` | `"registrants"` \| `"groupMembers"` | Who counts as a participant during Check. Defaults to the contest's registrants. |
+| `DAJYU_PARTICIPANT_SOURCE` | `participantSource` | `"registrants"` \| `"groupMembers"` | Who counts as a participant during Check. Defaults to the contest's registrants. The creator (`handle`) is always included on top. |
 | `DAJYU_CHECK_CONTEST` | `check.contest` | string | Contest to check. Empty = the latest/top group contest; accepts a contest id or part of a title. |
 | `DAJYU_CHECK_FILL_MISSING` | `check.fillMissing` | boolean | Fill the contest up to `problemCount` when it has fewer problems. |
 | `DAJYU_PROBLEM_COUNT` | `problemCount` | number | Number of problems for problem selection. Must equal `ratings.length`. Create does not add problems. |
@@ -347,19 +348,22 @@ https://codeforces.com/group/<groupCode>/contest/<contestId>
 2. Pick the top/latest contest (or the id/name from DAJYU_CHECK_CONTEST)
 3. Refuse to touch a contest that has already started
 4. Read that contest's registrants (or group members, if configured)
-5. Build `banned` ONCE for all of them; each entry keeps the problem's rating
-6. Download the problemset and build `pool` ONCE
-7. Read the contest's current problems and look up their ratings
-8. For each current problem: if banned.has(key) → plan pool[same rating].pop()
-9. If there are fewer problems than DAJYU_PROBLEM_COUNT, fill the missing slots
-   with distinct ratings from DAJYU_RATINGS
-10. Show the plan (KEEP / REPLACE / ADD) and confirm
-11. Playwright: delete the banned problems, add the replacements and fills
-12. Re-read the contest and verify the final list matches the plan
-13. Print the contest link
+5. Always add the contest creator (the logged-in `DAJYU_HANDLE`), because a
+   manager normally does not appear in the registrants list
+6. Build `banned` ONCE for all of them; each entry keeps the exact code and rating
+7. Download the problemset and build `pool` ONCE
+8. Read the contest's current problems; resolve each exact source code (reading
+   the editor when a title is shared by several problems) and look up its rating
+9. For each current problem: if isBanned(problem) → plan pool[same rating].pop()
+10. If there are fewer problems than DAJYU_PROBLEM_COUNT, fill the missing slots
+    with distinct ratings from DAJYU_RATINGS
+11. Show the plan (KEEP / REPLACE / ADD) and confirm
+12. Playwright: delete the banned problems, add the replacements and fills
+13. Re-read the contest and verify the final list matches the plan
+14. Print the contest link
 ```
 
-Check is **idempotent**: running it again after it finished finds nothing left to replace. A contest with no registrants yet is still filled up to the intended problem count; there is simply nothing to ban yet.
+Check is **idempotent**: running it again after it finished finds nothing left to replace. A contest with no registrants yet is still filled up to the intended problem count; only the creator's solves can be banned at that point.
 
 **Recommended:** run **Check** shortly before each mashup starts. That shrinks the window in which someone could solve a problem after the check.
 
@@ -381,38 +385,44 @@ This section describes the **fairness engine** used by Check. Create does not ru
 
 ```js
 // core/banned.js
-import { problemKey } from './keys.js';
+import { problemKey, problemSourceCode } from './keys.js';
 
 export async function buildBanned(handles, cf) {
-  const banned = new Map();                       // problemKey -> rating
+  const banned = createBanned();                   // codes + aliases + unknownNames
   for (const handle of handles) {
     const subs = await cf.userStatus(handle);      // full history, 1 call
     for (const s of subs) {
-      if (s.verdict === 'OK') {
-        banned.set(problemKey(s.problem), s.problem.rating ?? null);
-      }
+      if (s.verdict === 'OK') addBanned(banned, s.problem);
     }
   }
   return banned;
 }
 ```
 
+A solved problem is stored by its **exact code** (`contestId + index`). If the
+rating is known, `normalised name + rating` is also stored as an alias, so a
+Div1/Div2 or mashup copy is banned too. A same-titled problem with a different
+rating is not affected. When the rating is unknown, the title is banned
+conservatively because the exact copy in the rated pool cannot be identified.
+
 ### Building the pool
 
 ```js
 // core/pool.js
-import { problemKey } from './keys.js';
+import { isBanned } from './banned.js';
+import { problemCode, problemKey } from './keys.js';
 
 export function buildPool(problems, banned, filters) {
   const pool = new Map();          // rating -> Problem[]
-  const seen = new Set();          // dedupe Div1/Div2 copies
+  const seen = new Set();          // exact codes already added
 
   for (const p of problems) {
     if (!p.rating) continue;
-    const k = problemKey(p);
-    if (banned.has(k) || seen.has(k)) continue;
+    if (isBanned(banned, p)) continue;                  // solved (code or name+rating)
+    const identity = problemCode(p) || problemKey(p);   // dedupe exact copies only
+    if (seen.has(identity)) continue;
     if (!passesFilters(p, filters)) continue;
-    seen.add(k);
+    seen.add(identity);
     if (!pool.has(p.rating)) pool.set(p.rating, []);
     pool.get(p.rating).push(p);
   }
@@ -420,6 +430,10 @@ export function buildPool(problems, banned, filters) {
   return pool;
 }
 ```
+
+Because the pool is de-duplicated by exact code, two **distinct** problems that
+share a title can both stay available. `takeFromPool()` still uses a name-based
+`used` set, so a single contest never receives two problems with the same title.
 
 ### Selecting and replacing
 
@@ -431,7 +445,7 @@ export function planCheck({ current, banned, pool, desiredRatings, problemCount 
   const replace = [];
 
   for (const problem of current) {
-    if (!banned.has(problemKey(problem))) { keep.push(problem); continue; }
+    if (!isBanned(banned, problem)) { keep.push(problem); continue; }
     // Same rating as the problem being removed.
     replace.push({ old: problem, new: takeFromPool(pool, problem.rating, used) });
   }
@@ -464,33 +478,54 @@ The only real cost is the rate-limited `user.status` calls (~2 s each). Everythi
 
 ---
 
-## Problem Identity: The Name-Key Rule
+## Problem Identity: Exact Code First
 
-**Problems are identified by their normalised name, not only by `contestId + index`.**
+**Problems are identified by their exact Codeforces code (`contestId + index`), with a `normalised name + rating` alias for copies.**
 
-The reason: the same problem often appears under several IDs.
+Codeforces reuses titles: across 11.5k problemset entries there are 436 duplicate-title groups, and 406 of them contain problems with **different ratings** (for example `Game`, `Treasure Hunt` and `Two Arrays`). A name-only hash conflates those distinct problems and can assign the wrong rating during a replacement.
 
-| Case | Example | Why ID matching fails |
+The identity rule is therefore:
+
+| Layer | Key | Used for |
 |---|---|---|
-| Div1/Div2 parallel rounds | `1700C` and `1701E` are the same problem | A solve of one looks unrelated to the other |
-| Solved in an earlier mashup/gym | Solved `1700C` inside mashup `512345` | `user.status` reports contest `512345`, problem `B` |
-
-The problem **name** is preserved in all of these cases, so:
+| Primary | `2039C1` (exact `contestId + index`) | Matching the exact solved problem and the pool entry |
+| Alias | `normalised name + rating` | Div1/Div2 and mashup copies of the same problem |
+| Conservative | `normalised name` when the rating is unknown | Solved problems whose rating the API did not report |
 
 ```js
 // core/keys.js
-export function problemKey(p) {
-  return p.name
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim();
+export function problemSourceCode(p) {
+  return p.sourceContestId != null && p.sourceIndex != null
+    ? `${p.sourceContestId}${p.sourceIndex}`
+    : problemCode(p);
 }
+
+// core/banned.js
+banned.aliases.set(`${problemKey(p)}\u0000${p.rating}`, true);
 ```
 
-The same key is used when **building the pool**, so the tool never selects both copies of a Div1/Div2 problem.
+When Check reads the current problems, it resolves each one by exact source
+code first and by a **unique** title second. If a title is shared by several
+problemset entries (for example `Game`), it opens the problem's editor and reads
+`input[name="problemQuery"]` (e.g. `2039C1 - CodeTON Round 9 ... - Shohag Loves
+XOR (Easy Version)`) to recover the original code. If that fails, Check stops
+before changing anything instead of guessing a rating.
 
-**Trade-off:** two genuinely different problems with identical names will both be treated as "the same". The tool then errs on the safe side: it may replace a problem that didn't strictly need replacing, but it **never** lets a solved problem through.
+The pool is de-duplicated by exact code, so genuinely different same-title
+problems remain available. `used` is still name-based, so a single contest never
+contains two problems with the same title.
+
+**New problems are unrated for a while.** Codeforces assigns ratings some time
+after a contest, so a fresh problem has no rating in `user.status` and is not in
+the rated pool yet. If a Div1/Div2 copy is already rated, the `name + rating`
+alias still bans the solved copy (for example submission `2256C` bans canonical
+`2255A`). If the rating is still unknown, the conservative title fallback
+applies.
+
+**Trade-off:** an unrated solved problem cannot be mapped to one exact pool
+entry, so its whole title is banned. That is rare (~1.5% of submissions) and
+conservative: it may over-ban a title, but it never lets a solved problem
+through.
 
 ---
 
@@ -511,8 +546,8 @@ dajyu/
 │   │   ├── contest.js           # Registrants, current problems, add/delete problems
 │   │   └── mashup.js            # Open creator, create mashup, read problem list
 │   ├── core/
-│   │   ├── keys.js              # problemKey(), problemCode()
-│   │   ├── banned.js            # buildBanned() → Map<problemKey, rating>
+│   │   ├── keys.js              # problemKey(), problemCode(), problemSourceCode()
+│   │   ├── banned.js            # buildBanned() → exact codes + name/rating aliases
 │   │   ├── pool.js              # buildPool(), filters, shuffle
 │   │   ├── selector.js          # selectNew(), repair(), takeFromPool()
 │   │   ├── check.js             # planCheck(), index assignment, start-time parsing
@@ -579,6 +614,7 @@ All calls go through one queue that enforces **≥ 2 s between requests**. On HT
 |---|---|
 | `readContestRegistrants(page, groupCode, contestId)` | `{ page, registrants: [{ handle, rating }] }` from `/group/<code>/contestRegistrants/<id>` |
 | `readContestProblems(page, groupCode, contestId)` | `{ page, problems: [{ index, name, editHref, sourceContestId, sourceIndex }] }` |
+| `readProblemSourceCode(page, editHref)` | Reads the editor's `problemQuery` and returns the original `{ code, contestId, index }`, used when a title is ambiguous |
 | `addProblemsToContest(page, groupCode, contestId, problems)` | Resolves each problem to an internal id (`problemQuery`), assigns free indices and appends them (`saveMashup`) |
 | `deleteContestProblems(page, groupCode, contestId, problems)` | Posts each problem's editor form with `action=delete` |
 
@@ -617,11 +653,13 @@ start time (today if still ahead, otherwise tomorrow). `formatStartDay()` and
 The module merges and normalises handle lists for the fairness/Check flow:
 
 ```
-Check: final = (groupMembers or registrants) ∪ extraHandles − ignoreHandles
+Check: final = creator ∪ ((groupMembers or registrants) ∪ extraHandles) − ignoreHandles
 ```
 
 Create does not use this module any more, because it no longer scans solves or
-adds problems. Handles are lower-cased and de-duplicated. Unknown or renamed handles are reported and skipped. A handle that cannot be fetched **aborts the run** rather than silently weakening the guarantee.
+adds problems. Handles are lower-cased and de-duplicated. The creator is kept
+even when it appears in `ignoreHandles`, so the manager's solves are never
+silently dropped. Unknown or renamed handles are reported and skipped.
 
 ---
 
@@ -697,10 +735,13 @@ To enable it, set `ai.enabled = true` and put the Groq API key in `.env` as `GRO
 | Create is run before 23:00 | The start is today at the configured time. |
 | Start-time save fails | The contest is already in the group; the link is still printed with a warning. |
 | Participant joined after the mashup was created | Included, because registrants are re-fetched on every Check. |
-| No registrants yet | Check notes it, then fills the contest to the intended problem count (nothing to ban). |
+| Contest creator is not a registrant | Still included via `DAJYU_HANDLE`, so their solves are banned too. |
+| No registrants yet | Check notes it, then fills the contest to the intended problem count; the creator's solves are still banned. |
 | Participant solved a problem after the last Check | Caught on the next Check. |
-| Same problem in Div1 and Div2 | Treated as one problem (name key). |
-| Problem solved inside an old mashup/gym | Caught (name key). |
+| Same problem in Div1 and Div2 | Treated as one problem (same title and rating). |
+| Problem solved inside an old mashup/gym | Caught by exact code, or by title when the submission has no rating. |
+| Two different problems share a title | Kept distinct by exact code; a different rating is never conflated. |
+| Current problem has an ambiguous title | Check reads the editor's `problemQuery` to recover the exact source code. |
 | Mashup is live or finished | **Never modified.** Check refuses to run. |
 | Duplicate problem across slots | Prevented with a `used` set. |
 | No unsolved problem left at a rating | Clear `PoolExhaustedError` naming the rating. Nothing is changed for that mashup. |
@@ -717,7 +758,7 @@ To enable it, set `ai.enabled = true` and put the Groq API key in `.env` as `GRO
 
 - **Check-to-start gap.** Someone can solve a problem after the last Check. Run Check close to start time.
 - **Only accepted verdicts count.** A participant who *attempted* a problem without solving it is not banned. This could become a setting later.
-- **Name collisions.** Rarely, unrelated problems share a name and both get banned. This is safe, just slightly conservative.
+- **Unrated solves.** When Codeforces reports no rating for a solved problem (~1.5% of submissions, often gyms), Dajyu cannot map it to one exact pool entry, so it bans the title conservatively. Rated problems are matched by exact code and are not affected.
 - **Seen but not submitted.** The tool cannot know whether someone *read* a problem or its editorial without submitting.
 - **UI changes.** Playwright selectors may need updates if Codeforces changes its pages.
 - **Mashup eligibility.** Codeforces only lets accounts with enough rated participation create mashups; Dajyu can detect this, but cannot bypass it.
@@ -737,7 +778,8 @@ npm test
 - The mashup save payload is tested with a fake page, including the empty-problem create used by Create.
 - Key test cases:
   - `problemKey` normalises whitespace, case and Unicode.
-  - Div1/Div2 duplicates collapse to one pool entry.
+  - Bans match exact codes; same-title copies match only when their rating also matches.
+  - Distinct same-title problems stay separate in the pool; the `used` set prevents duplicate titles within one contest.
   - `repair()` replaces only banned problems and keeps the original rating and slot order.
   - No duplicates across slots.
   - `PoolExhaustedError` is thrown when a rating runs out.

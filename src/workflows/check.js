@@ -7,11 +7,19 @@ import {
   deleteContestProblems,
   readContestProblems,
   readContestRegistrants,
+  readProblemSourceCode,
 } from '../browser/contest.js';
 import { getGroupMembers, listGroupContests } from '../browser/group.js';
-import { buildBanned } from '../core/banned.js';
-import { cleanContestTitle, hasStarted, parseContestStart, planCheck } from '../core/check.js';
-import { problemCode, problemKey } from '../core/keys.js';
+import { bannedCount, bannedRating, buildBanned } from '../core/banned.js';
+import {
+  buildProblemLookups,
+  cleanContestTitle,
+  hasStarted,
+  matchProblemSource,
+  parseContestStart,
+  planCheck,
+} from '../core/check.js';
+import { problemKey } from '../core/keys.js';
 import { mergeParticipants } from '../core/participants.js';
 import { buildPool, shuffle } from '../core/pool.js';
 import { createSpinner, info, success, warn } from '../tui/render.js';
@@ -47,42 +55,57 @@ function pickContest(contests, selector) {
   );
 }
 
-function buildProblemLookups(problems) {
-  const byCode = new Map();
-  const byName = new Map();
-
-  for (const problem of problems) {
-    if (problem.contestId !== undefined && problem.index !== undefined) {
-      byCode.set(problemCode(problem), problem);
-    }
-    byName.set(problemKey(problem), problem);
-  }
-
-  return { byCode, byName };
-}
-
-/** Attach the rating/tags of the original problemset problem to each entry. */
-function withRatings(current, problemset, banned) {
-  const { byCode, byName } = buildProblemLookups(problemset);
+/**
+ * Attach the rating/tags of the original problemset problem to each entry.
+ *
+ * Identity is the exact source code first. A unique title is accepted as a
+ * fallback, but a title shared by several problems must be resolved through the
+ * editor (which exposes the original `problemQuery`); otherwise a duplicate
+ * title could receive another copy's rating.
+ */
+async function withRatings(page, current, problemset, banned, onResolve) {
+  const lookups = buildProblemLookups(problemset);
   const unknown = [];
+  const ambiguous = [];
+  const resolved = [];
 
-  const resolved = current.map((problem) => {
-    const code =
-      problem.sourceContestId !== null && problem.sourceIndex !== null
-        ? `${problem.sourceContestId}${problem.sourceIndex}`
-        : null;
-    const original = (code ? byCode.get(code) : null) ?? byName.get(problemKey({ name: problem.name })) ?? null;
-    const rating = original?.rating ?? banned.get(problemKey({ name: problem.name })) ?? null;
+  for (const problem of current) {
+    const match = matchProblemSource(problem, lookups);
+    let original = match.original;
 
+    if (
+      !original &&
+      problem.editHref &&
+      (match.reason === 'ambiguous' || match.reason === 'missing')
+    ) {
+      onResolve?.(problem);
+      const source = await readProblemSourceCode(page, problem.editHref);
+      page = source.page;
+      if (source.code) original = lookups.byCode.get(source.code) ?? null;
+    }
+
+    if (!original && match.reason === 'ambiguous') ambiguous.push(problem);
+
+    const rating = original?.rating ?? bannedRating(banned, problem) ?? null;
     if (!rating) unknown.push(problem);
-    return {
+
+    resolved.push({
       ...problem,
       rating,
       tags: original?.tags ?? [],
-      sourceContestId: original?.contestId ?? problem.sourceContestId,
-      sourceIndex: original?.index ?? problem.sourceIndex,
-    };
-  });
+      sourceContestId: original?.contestId ?? problem.sourceContestId ?? null,
+      sourceIndex: original?.index ?? problem.sourceIndex ?? null,
+    });
+  }
+
+  if (ambiguous.length > 0) {
+    throw new Error(
+      'These problems share a title with more than one Codeforces problem, and their ' +
+        'exact source could not be read:\n' +
+        ambiguous.map((problem) => `  - ${problem.index}: ${problem.name}`).join('\n') +
+        '\nRemove them manually, then run Check again.',
+    );
+  }
 
   if (unknown.length > 0) {
     throw new Error(
@@ -92,7 +115,7 @@ function withRatings(current, problemset, banned) {
     );
   }
 
-  return resolved;
+  return { page, problems: resolved };
 }
 
 function printPlan({ contest, plan, currentCount, targetCount, participants, bannedCount }) {
@@ -136,7 +159,9 @@ function printPlan({ contest, plan, currentCount, targetCount, participants, ban
  * Full Check workflow.
  *
  * 1. Pick the latest group contest (or the one configured in .env).
- * 2. Read its registrants and build the ban hash from their solves.
+ * 2. Read its registrants plus the creator and build the ban hash from their
+ *    solves. The creator is always included because a manager usually does not
+ *    appear in the registrants list.
  * 3. Replace every problem somebody solved with an unsolved problem of the
  *    same rating.
  * 4. Fill up to the intended problem count with distinct ratings.
@@ -188,7 +213,8 @@ async function checkFlow({ page, config, spinner }) {
   console.log();
   info(`Checking: ${chalk.bold(title)} (${contest.contestId})`);
 
-  // 1. Participants come from the contest's registrants by default.
+  // 1. Participants come from the contest's registrants by default. The
+  // creator is always added because a manager does not appear in that list.
   spinner.start('Reading participants...');
   let sourceHandles;
   if (config.participantSource === 'groupMembers') {
@@ -202,6 +228,7 @@ async function checkFlow({ page, config, spinner }) {
   }
 
   const participants = mergeParticipants({
+    creatorHandle: config.handle,
     groupMembers: sourceHandles,
     extraHandles: config.extraHandles,
     ignoreHandles: config.ignoreHandles,
@@ -219,7 +246,7 @@ async function checkFlow({ page, config, spinner }) {
     onProgress: ({ handle, index, total }) => spinner.start(`Checking ${handle} (${index}/${total})...`),
     onInvalidHandle: (handle) => invalidHandles.push(handle),
   });
-  spinner.succeed(`${banned.size} solved problem(s) in the ban hash`);
+  spinner.succeed(`${bannedCount(banned)} solved problem(s) in the ban hash`);
   if (invalidHandles.length > 0) {
     warn(`Skipped unknown handle(s): ${invalidHandles.join(', ')}`);
   }
@@ -234,7 +261,15 @@ async function checkFlow({ page, config, spinner }) {
   spinner.start('Reading the current problems...');
   const currentRead = await readContestProblems(page, config.groupCode, contest.contestId);
   page = currentRead.page;
-  const current = withRatings(currentRead.problems, problemset, banned);
+  const rated = await withRatings(
+    page,
+    currentRead.problems,
+    problemset,
+    banned,
+    (problem) => spinner.start(`Reading the source of ${problem.index} (duplicate title)...`),
+  );
+  page = rated.page;
+  const current = rated.problems;
   spinner.succeed(`Contest has ${current.length} problem(s)`);
 
   // 5. Plan replacements and fills without touching Codeforces.
@@ -262,7 +297,7 @@ async function checkFlow({ page, config, spinner }) {
     currentCount: current.length,
     targetCount: config.problemCount,
     participants: participants.length,
-    bannedCount: banned.size,
+    bannedCount: bannedCount(banned),
   });
 
   if (plan.replace.length === 0 && plan.fill.length === 0) {

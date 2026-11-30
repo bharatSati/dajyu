@@ -1,6 +1,43 @@
-import { problemKey } from './keys.js';
+import { bannedRating, isBanned } from './banned.js';
+import { problemCode, problemKey, problemSourceCode } from './keys.js';
 import { shuffle } from './pool.js';
 import { takeFromPool } from './selector.js';
+
+/** Index the problemset by exact code and by normalised title. */
+export function buildProblemLookups(problems) {
+  const byCode = new Map();
+  const byName = new Map();
+
+  for (const problem of problems) {
+    const code = problemCode(problem);
+    if (code) byCode.set(code, problem);
+
+    const name = problemKey(problem);
+    if (!name) continue;
+    if (!byName.has(name)) byName.set(name, []);
+    byName.get(name).push(problem);
+  }
+
+  return { byCode, byName };
+}
+
+/**
+ * Match a current problem to its original problemset entry.
+ *
+ * Exact source code wins. A title is usable only when it is unique; a shared
+ * title returns `{ original: null, reason: 'ambiguous' }` so the caller can read
+ * the editor's `problemQuery` instead of guessing another copy's rating.
+ */
+export function matchProblemSource(problem, lookups) {
+  const code = problemSourceCode(problem);
+  const exact = code ? lookups.byCode.get(code) : null;
+  if (exact) return { original: exact, reason: 'code' };
+
+  const candidates = lookups.byName.get(problemKey(problem)) ?? [];
+  if (candidates.length === 1) return { original: candidates[0], reason: 'name' };
+  if (candidates.length > 1) return { original: null, reason: 'ambiguous' };
+  return { original: null, reason: 'missing' };
+}
 
 /**
  * The group contest listing puts navigation links ("Enter »",
@@ -39,13 +76,12 @@ export function planCheck({
   const replace = [];
 
   for (const problem of current) {
-    const key = problemKey(problem);
-    if (!banned.has(key)) {
+    if (!isBanned(banned, problem)) {
       keep.push(problem);
       continue;
     }
 
-    const rating = problem.rating ?? banned.get(key) ?? null;
+    const rating = problem.rating ?? bannedRating(banned, problem) ?? null;
     if (!rating) {
       throw new Error(
         `Could not tell the rating of "${problem.name}", so it cannot be replaced fairly. ` +

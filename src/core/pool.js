@@ -1,4 +1,5 @@
-import { problemKey } from './keys.js';
+import { isBanned } from './banned.js';
+import { problemCode, problemKey } from './keys.js';
 
 /** Fisher-Yates shuffle. `rng` is injectable so tests are deterministic. */
 export function shuffle(list, rng = Math.random) {
@@ -29,8 +30,10 @@ export function passesFilters(problem, filters = {}) {
 /**
  * Group every fair problem by rating.
  *
- * A problem is skipped when any participant solved it (`banned`) or when an
- * earlier copy with the same name was already added (Div1/Div2 duplicates).
+ * A problem is skipped when any participant solved it (`banned`). Duplicate
+ * entries are de-duplicated by exact code, not by title: two genuinely distinct
+ * problems may share a title and must both stay available. `takeFromPool()`
+ * still keeps a single contest from receiving two problems with the same title.
  */
 export function buildPool(problems, banned, filters = {}, rng = Math.random) {
   const pool = new Map();
@@ -38,12 +41,16 @@ export function buildPool(problems, banned, filters = {}, rng = Math.random) {
 
   for (const problem of problems) {
     if (!problem?.rating) continue;
+    if (isBanned(banned, problem)) continue;
 
-    const key = problemKey(problem);
-    if (!key || banned.has(key) || seen.has(key)) continue;
+    const name = problemKey(problem);
+    if (!name) continue;
+
+    const identity = problemCode(problem) || `~${name}`;
+    if (seen.has(identity)) continue;
     if (!passesFilters(problem, filters)) continue;
 
-    seen.add(key);
+    seen.add(identity);
     if (!pool.has(problem.rating)) pool.set(problem.rating, []);
     pool.get(problem.rating).push(problem);
   }

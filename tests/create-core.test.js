@@ -2,8 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { createMashup, queryMashupProblems } from '../src/browser/mashup.js';
-import { problemCode, problemKey } from '../src/core/keys.js';
-import { buildBanned } from '../src/core/banned.js';
+import { problemCode, problemKey, problemSourceCode } from '../src/core/keys.js';
+import {
+  addBanned,
+  bannedCount,
+  bannedRating,
+  buildBanned,
+  createBanned,
+  isBanned,
+} from '../src/core/banned.js';
 import { buildPool, passesFilters } from '../src/core/pool.js';
 import { mergeParticipants } from '../src/core/participants.js';
 import { formatDate, formatTitle } from '../src/core/title.js';
@@ -23,29 +30,91 @@ const problems = [
   problem(1006, 'F', 'Two Sum', 1600, ['dp', 'math']),
 ];
 
-test('problem identity is the normalised name', () => {
+test('problem identity is the normalised name plus the exact source code', () => {
   assert.equal(problemKey({ name: '  Two   Sum ' }), 'two sum');
   assert.equal(problemKey({ name: 'ＴＷＯ SUM' }), 'two sum');
   assert.equal(problemCode({ contestId: 2039, index: 'C1' }), '2039C1');
   assert.equal(problemCode({ name: 'missing ids' }), '');
+  assert.equal(problemSourceCode({ contestId: 4, index: 'A' }), '4A');
+  assert.equal(problemSourceCode({ sourceContestId: 2039, sourceIndex: 'C1' }), '2039C1');
+  assert.equal(
+    problemSourceCode({ sourceContestId: 7, sourceIndex: 'B', contestId: 9, index: 'A' }),
+    '7B',
+  );
 });
 
-test('solved problems are banned by name across contest copies', async () => {
+test('solved problems are banned by their exact source code', async () => {
   const calls = [];
   const fakeCf = {
     async userStatus(handle) {
       calls.push(handle);
       return [
-        { verdict: 'OK', problem: { contestId: 1001, index: 'A', name: 'Shared Name' } },
-        { verdict: 'WRONG_ANSWER', problem: { contestId: 1002, index: 'B', name: 'Other Problem' } },
+        {
+          verdict: 'OK',
+          problem: { contestId: 1001, index: 'A', name: 'Shared Name', rating: 1200 },
+        },
+        {
+          verdict: 'WRONG_ANSWER',
+          problem: { contestId: 1002, index: 'B', name: 'Other Problem', rating: 1200 },
+        },
       ];
     },
   };
 
   const banned = await buildBanned(['alice', 'bob'], fakeCf);
   assert.deepEqual(calls, ['alice', 'bob']);
-  assert.equal(banned.has('shared name'), true);
-  assert.equal(banned.has('other problem'), false);
+  assert.equal(bannedCount(banned), 1);
+  assert.equal(
+    isBanned(banned, { contestId: 1001, index: 'A', name: 'Shared Name', rating: 1200 }),
+    true,
+  );
+  assert.equal(
+    isBanned(banned, { contestId: 1002, index: 'B', name: 'Other Problem', rating: 1200 }),
+    false,
+  );
+});
+
+test('same-name problems are banned only when the rating also matches', async () => {
+  const fakeCf = {
+    async userStatus() {
+      return [
+        {
+          verdict: 'OK',
+          problem: { contestId: 1001, index: 'A', name: 'Shared Name', rating: 1200 },
+        },
+      ];
+    },
+  };
+
+  const banned = await buildBanned(['alice'], fakeCf);
+
+  // Div1/Div2 copy: same title and rating, different code.
+  assert.equal(
+    isBanned(banned, { contestId: 9000, index: 'B', name: 'Shared Name', rating: 1200 }),
+    true,
+  );
+  // A different problem that only happens to share the title is not banned.
+  assert.equal(
+    isBanned(banned, { contestId: 9001, index: 'C', name: 'Shared Name', rating: 2400 }),
+    false,
+  );
+  assert.equal(bannedRating(banned, { name: 'Shared Name' }), 1200);
+
+  const multi = createBanned();
+  addBanned(multi, { contestId: 1, index: 'A', name: 'Game', rating: 800 });
+  addBanned(multi, { contestId: 2, index: 'B', name: 'Game', rating: 1000 });
+  assert.equal(bannedRating(multi, { name: 'Game' }), null);
+});
+
+test('an unrated solve bans the title because its exact copy is unknown', () => {
+  const banned = createBanned();
+  addBanned(banned, { contestId: 5000, index: 'X', name: 'Mystery', rating: null });
+
+  assert.equal(
+    isBanned(banned, { contestId: 6000, index: 'A', name: 'Mystery', rating: 1500 }),
+    true,
+  );
+  assert.equal(isBanned(banned, { name: 'Something Else', rating: 1500 }), false);
 });
 
 test('unknown handles can be skipped without weakening the ban list', async () => {
@@ -62,24 +131,42 @@ test('unknown handles can be skipped without weakening the ban list', async () =
   });
 
   assert.deepEqual(invalid, ['ghost']);
-  assert.equal(banned.has('shared name'), true);
+  assert.equal(bannedCount(banned), 1);
+  assert.equal(isBanned(banned, { name: 'Shared Name' }), true);
 });
 
-test('pool filters ratings, old contests, tags and duplicate names', () => {
-  const pool = buildPool(problems, new Set(['other problem']), {
+test('pool filters ratings, old contests, tags and exact duplicates', () => {
+  const banned = createBanned();
+  addBanned(banned, { name: 'Other Problem', rating: 1200 });
+
+  const pool = buildPool(problems, banned, {
     minContestId: 1000,
     include: [],
     exclude: ['interactive'],
   }, () => 0);
 
-  assert.deepEqual(
-    [...pool.get(1200)].map((item) => item.name),
-    ['Shared Name'],
-  );
+  // Same title, different codes: distinct problems stay available.
+  const codes = [...pool.get(1200)].map((item) => problemCode(item)).sort();
+  assert.deepEqual(codes, ['1000A', '1001A']);
   assert.equal(pool.has(900), false);
   assert.equal(pool.has(1600), true);
   assert.equal(passesFilters(problems[4], { exclude: ['interactive'] }), false);
   assert.equal(passesFilters(problems[5], {}), false);
+});
+
+test('a banned copy does not remove a same-title problem of another rating', () => {
+  const banned = createBanned();
+  addBanned(banned, { contestId: 1, index: 'A', name: 'Game', rating: 800 });
+
+  const pool = buildPool(
+    [problem(2, 'B', 'Game', 1000), problem(1, 'A', 'Game', 800)],
+    banned,
+    {},
+    () => 0,
+  );
+
+  assert.equal(pool.has(800), false);
+  assert.deepEqual(pool.get(1000).map((item) => problemCode(item)), ['2B']);
 });
 
 test('selectNew picks one unused problem per rating', () => {
@@ -96,8 +183,10 @@ test('selectNew picks one unused problem per rating', () => {
 test('repair replaces only newly banned problems', () => {
   const current = [problem(1, 'A', 'One', 1200), problem(2, 'B', 'Two', 1600)];
   const pool = new Map([[1200, [problem(3, 'C', 'Replacement', 1200)]]]);
+  const banned = createBanned();
+  addBanned(banned, { name: 'One', rating: 1200 });
 
-  const repaired = repair(current, new Set(['one']), pool);
+  const repaired = repair(current, banned, pool);
   assert.equal(repaired[0].changed, true);
   assert.equal(repaired[0].new.name, 'Replacement');
   assert.equal(repaired[1].changed, false);
@@ -112,6 +201,26 @@ test('participants are merged case-insensitively, ignoring unwanted handles', ()
   });
 
   assert.deepEqual(participants, ['Alice', 'bob']);
+});
+
+test('the creator is always part of the ban hash', () => {
+  const participants = mergeParticipants({
+    creatorHandle: '@bharatSati',
+    groupMembers: ['Alice', 'BharatSati'],
+    extraHandles: [],
+    ignoreHandles: ['bharatSati'],
+  });
+
+  assert.deepEqual(participants, ['bharatSati', 'Alice']);
+});
+
+test('an empty creator does not add a phantom participant', () => {
+  const participants = mergeParticipants({
+    creatorHandle: '   ',
+    groupMembers: ['alice'],
+  });
+
+  assert.deepEqual(participants, ['alice']);
 });
 
 test('title templates expand n, date, group and handle', () => {

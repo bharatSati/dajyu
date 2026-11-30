@@ -16,3 +16,20 @@ export function problemCode(problem) {
   if (problem?.contestId === undefined || problem?.index === undefined) return '';
   return `${problem.contestId}${problem.index}`;
 }
+
+/**
+ * The original Codeforces problem code.
+ *
+ * A group mashup row only links to the group copy, so `contestId`/`index` are
+ * the mashup's own coordinates. When the row has been resolved back to the
+ * original problem, `sourceContestId`/`sourceIndex` identify the real problem.
+ */
+export function problemSourceCode(problem) {
+  const hasSource =
+    problem?.sourceContestId !== undefined &&
+    problem?.sourceContestId !== null &&
+    problem?.sourceIndex !== undefined &&
+    problem?.sourceIndex !== null;
+
+  return hasSource ? `${problem.sourceContestId}${problem.sourceIndex}` : problemCode(problem);
+}

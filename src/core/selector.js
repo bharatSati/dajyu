@@ -1,3 +1,4 @@
+import { bannedRating, isBanned } from './banned.js';
 import { problemKey } from './keys.js';
 
 export class PoolExhaustedError extends Error {
@@ -38,11 +39,18 @@ export function repair(current, banned, pool) {
   const used = new Set(current.map((problem) => problemKey(problem)));
 
   return current.map((problem) => {
-    if (!banned.has(problemKey(problem))) {
+    if (!isBanned(banned, problem)) {
       return { old: problem, new: problem, changed: false };
     }
 
-    const replacement = takeFromPool(pool, problem.rating, used);
+    const rating = problem.rating ?? bannedRating(banned, problem) ?? null;
+    if (!rating) {
+      throw new Error(
+        `Could not tell the rating of "${problem.name}", so it cannot be replaced fairly.`,
+      );
+    }
+
+    const replacement = takeFromPool(pool, rating, used);
     return { old: problem, new: replacement, changed: true };
   });
 }

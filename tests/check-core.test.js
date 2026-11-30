@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { buildBanned } from '../src/core/banned.js';
+import {
+  addBanned,
+  bannedRating,
+  buildBanned,
+  createBanned,
+  isBanned,
+} from '../src/core/banned.js';
 import {
   assignIndices,
+  buildProblemLookups,
   cleanContestTitle,
   hasStarted,
+  matchProblemSource,
   nextFreeIndex,
   parseContestStart,
   planCheck,
@@ -15,6 +23,31 @@ import { PoolExhaustedError } from '../src/core/selector.js';
 function problem(contestId, index, name, rating, extra = {}) {
   return { contestId, index, name, rating, tags: [], ...extra };
 }
+
+test('an exact source code wins over a same-title problem of another rating', () => {
+  const lookups = buildProblemLookups([
+    problem(1000, 'A', 'Game', 800),
+    problem(1001, 'B', 'Game', 1000),
+    problem(1002, 'C', 'Solo', 1200),
+  ]);
+
+  const exact = matchProblemSource(
+    { index: 'B', name: 'Game', sourceContestId: 1001, sourceIndex: 'B' },
+    lookups,
+  );
+  assert.equal(exact.reason, 'code');
+  assert.equal(exact.original.rating, 1000);
+
+  const unique = matchProblemSource({ index: 'X', name: 'Solo' }, lookups);
+  assert.equal(unique.reason, 'name');
+  assert.equal(unique.original.rating, 1200);
+
+  const shared = matchProblemSource({ index: 'A', name: 'Game' }, lookups);
+  assert.equal(shared.reason, 'ambiguous');
+  assert.equal(shared.original, null);
+
+  assert.equal(matchProblemSource({ index: 'Z', name: 'Nope' }, lookups).reason, 'missing');
+});
 
 test('buildBanned keeps the rating of every solved problem', async () => {
   const banned = await buildBanned(['alice'], {
@@ -27,11 +60,11 @@ test('buildBanned keeps the rating of every solved problem', async () => {
     },
   });
 
-  assert.equal(banned.has('one'), true);
-  assert.equal(banned.get('one'), 1200);
-  assert.equal(banned.has('two'), true);
-  assert.equal(banned.get('two'), null);
-  assert.equal(banned.has('three'), false);
+  assert.equal(isBanned(banned, { name: 'One' }), true);
+  assert.equal(bannedRating(banned, { name: 'One' }), 1200);
+  assert.equal(isBanned(banned, { name: 'Two' }), true);
+  assert.equal(bannedRating(banned, { name: 'Two' }), null);
+  assert.equal(isBanned(banned, { name: 'Three' }), false);
 });
 
 test('buildBanned upgrades a rating when a later copy has one', async () => {
@@ -44,12 +77,13 @@ test('buildBanned upgrades a rating when a later copy has one', async () => {
     },
   });
 
-  assert.equal(banned.get('one'), 1300);
+  assert.equal(bannedRating(banned, { name: 'One' }), 1300);
 });
 
 test('planCheck replaces only banned problems with the same rating', () => {
   const current = [problem(1, 'A', 'One', 1200), problem(2, 'B', 'Two', 1600)];
-  const banned = new Map([['one', 1200]]);
+  const banned = createBanned();
+  addBanned(banned, { name: 'One', rating: 1200 });
   const pool = new Map([
     [1200, [problem(3, 'C', 'Replacement', 1200)]],
     [1600, [problem(4, 'D', 'Other', 1600)]],
@@ -84,7 +118,7 @@ test('planCheck fills to the intended count with distinct ratings', () => {
 
   const plan = planCheck({
     current,
-    banned: new Map(),
+    banned: createBanned(),
     pool,
     desiredRatings: [1200, 1300, 1400, 1500, 1600],
     problemCount: 5,
@@ -103,7 +137,7 @@ test('planCheck fills to the intended count with distinct ratings', () => {
 test('planCheck can leave missing slots when fillMissing is false', () => {
   const plan = planCheck({
     current: [],
-    banned: new Map(),
+    banned: createBanned(),
     pool: new Map([[1200, [problem(1, 'A', 'One', 1200)]]]),
     desiredRatings: [1200, 1300],
     problemCount: 2,
@@ -114,9 +148,26 @@ test('planCheck can leave missing slots when fillMissing is false', () => {
   assert.equal(plan.missingCount, 2);
 });
 
+test('planCheck keeps a distinct same-title problem that only another rating bans', () => {
+  const banned = createBanned();
+  addBanned(banned, { contestId: 1000, index: 'A', name: 'Game', rating: 800 });
+
+  const plan = planCheck({
+    current: [problem(2000, 'B', 'Game', 1000)],
+    banned,
+    pool: new Map(),
+    desiredRatings: [1000],
+    problemCount: 1,
+  });
+
+  assert.deepEqual(plan.keep.map((entry) => entry.name), ['Game']);
+  assert.equal(plan.replace.length, 0);
+});
+
 test('planCheck throws a clear error when a rating has no clean problem left', () => {
   const current = [problem(1, 'A', 'One', 1200)];
-  const banned = new Map([['one', 1200]]);
+  const banned = createBanned();
+  addBanned(banned, { name: 'One', rating: 1200 });
 
   assert.throws(
     () =>

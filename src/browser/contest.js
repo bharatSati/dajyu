@@ -123,6 +123,42 @@ export async function readContestProblems(page, groupCode, contestId) {
   return { page, problems };
 }
 
+const PROBLEM_QUERY = /^(\d+)([A-Za-z0-9]+)\s+-\s+/;
+
+/**
+ * Read the original Codeforces code of an existing mashup problem.
+ *
+ * Group contest rows only link to the group copy, so the original problem is
+ * hidden. The editor's `problemQuery` field still contains it, e.g.
+ * `2039C1 - CodeTON Round 9 ... - Shohag Loves XOR (Easy Version)`.
+ */
+export async function readProblemSourceCode(page, editHref) {
+  if (!editHref) {
+    throw new Error('Cannot read a problem source without its editor link.');
+  }
+
+  const navigation = await gotoCodeforces(page, `${BASE_URL}${editHref}`);
+  page = navigation.page;
+
+  const query = await page.evaluate(() => {
+    const field = document.querySelector('#pageContent input[name="problemQuery"]');
+    return field?.value ?? '';
+  });
+
+  const match = String(query).match(PROBLEM_QUERY);
+  if (!match) {
+    return { page, code: '', contestId: null, index: null, query };
+  }
+
+  return {
+    page,
+    code: `${match[1]}${match[2]}`,
+    contestId: Number(match[1]),
+    index: match[2],
+    query,
+  };
+}
+
 async function postGroupMashup(page, groupCode, payload) {
   const result = await page.evaluate(
     async ({ group, data }) => {
