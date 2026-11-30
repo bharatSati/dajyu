@@ -53,10 +53,17 @@ export function cleanContestTitle(title) {
 /**
  * Work out what Check has to change.
  *
- * - Every current problem that any participant has solved is replaced with an
- *   unsolved problem of the **same rating**.
- * - When the contest has fewer problems than `problemCount`, missing slots are
- *   filled from `desiredRatings` (each rating used at most once).
+ * The ratings in `desiredRatings` (the Settings problem slots) are the required
+ * multiset. A contest problem is eligible only while its rating still has an
+ * unfilled slot in that multiset; everything else is removed, no matter where it
+ * sits in the contest. This means the final contest always has exactly the
+ * requested ratings, in any order.
+ *
+ * Within a rating, clean problems are preferred over solved ones: a solved
+ * problem is removed instead of being replaced whenever a clean problem of the
+ * same rating can take the slot. Only when a required rating has more slots than
+ * clean candidates is a solved problem replaced with an unsolved one of the same
+ * rating.
  *
  * Nothing is mutated: the caller shows this plan and applies it after the user
  * confirms. `used` covers current problems plus replacements, so no problem can
@@ -71,69 +78,86 @@ export function planCheck({
   fillMissing = true,
   rng = Math.random,
 }) {
+  // Hash the ratings the settings require. Duplicates count as separate slots.
+  const required = new Map();
+  for (const rating of desiredRatings) {
+    required.set(rating, (required.get(rating) ?? 0) + 1);
+  }
+
+  // Count the clean and solved candidates for every required rating, so we can
+  // decide which ones are worth keeping before touching the pool.
+  const cleanCount = new Map();
+  const solvedCount = new Map();
+
+  for (const problem of current) {
+    if (!problem.rating || !required.has(problem.rating)) continue;
+    const bucket = isBanned(banned, problem) ? solvedCount : cleanCount;
+    bucket.set(problem.rating, (bucket.get(problem.rating) ?? 0) + 1);
+  }
+
+  // Per rating: keep as many clean problems as possible, then replace solved
+  // ones only for the slots that clean problems cannot fill.
+  const keepClean = new Map();
+  const keepSolved = new Map();
+  const missing = [];
+
+  for (const [rating, slots] of required) {
+    const clean = Math.min(slots, cleanCount.get(rating) ?? 0);
+    const solved = Math.min(slots - clean, solvedCount.get(rating) ?? 0);
+    keepClean.set(rating, clean);
+    keepSolved.set(rating, solved);
+
+    for (let index = clean + solved; index < slots; index += 1) {
+      missing.push(rating);
+    }
+  }
+
   const used = new Set(current.map(problemKey));
   const keep = [];
   const replace = [];
+  const remove = [];
 
   for (const problem of current) {
-    if (!isBanned(banned, problem)) {
+    const rating = problem.rating ?? bannedRating(banned, problem) ?? null;
+    const solved = isBanned(banned, problem);
+
+    if (rating === null || !required.has(rating)) {
+      remove.push(problem);
+      continue;
+    }
+
+    if (!solved && (keepClean.get(rating) ?? 0) > 0) {
+      keepClean.set(rating, keepClean.get(rating) - 1);
       keep.push(problem);
       continue;
     }
 
-    const rating = problem.rating ?? bannedRating(banned, problem) ?? null;
-    if (!rating) {
-      throw new Error(
-        `Could not tell the rating of "${problem.name}", so it cannot be replaced fairly. ` +
-          'Remove it manually or pick a contest whose problems come from the Codeforces problemset.',
-      );
+    if (solved && (keepSolved.get(rating) ?? 0) > 0) {
+      keepSolved.set(rating, keepSolved.get(rating) - 1);
+      const replacement = takeFromPool(pool, rating, used);
+      replace.push({ old: problem, new: replacement });
+      continue;
     }
 
-    const replacement = takeFromPool(pool, rating, used);
-    replace.push({ old: problem, new: replacement });
+    // Surplus of a required rating, a solved problem we can drop, or a rating the
+    // settings do not ask for.
+    remove.push(problem);
   }
 
-  const presentRatings = new Set([...keep, ...replace.map((entry) => entry.new)].map((problem) => problem.rating));
-  const needed = Math.max(0, problemCount - keep.length - replace.length);
   const fill = [];
-
-  if (fillMissing && needed > 0) {
-    const candidates = shuffle(
-      desiredRatings.filter((rating) => !presentRatings.has(rating)),
-      rng,
-    );
-
-    for (let index = 0; index < needed; index += 1) {
-      let rating = candidates[index];
-
-      if (rating === undefined) {
-        // Rare case: the contest already contains ratings outside the default
-        // list. Fall back to any remaining rating that the pool still has.
-        const extra = shuffle(
-          [...pool.keys()].filter((candidate) => !presentRatings.has(candidate)),
-          rng,
-        );
-        rating = extra[0];
-      }
-
-      if (rating === undefined) {
-        throw new Error(
-          `Cannot fill the mashup to ${problemCount} problems: no unused rating is left in the pool.`,
-        );
-      }
-
-      const problem = takeFromPool(pool, rating, used);
-      fill.push(problem);
-      presentRatings.add(rating);
+  if (fillMissing) {
+    for (const rating of shuffle(missing, rng)) {
+      fill.push(takeFromPool(pool, rating, used));
     }
   }
 
   return {
     keep,
     replace,
+    remove,
     fill,
     expected: [...keep, ...replace.map((entry) => entry.new), ...fill],
-    missingCount: needed,
+    missingCount: missing.length,
   };
 }
 

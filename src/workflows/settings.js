@@ -104,9 +104,9 @@ const SETTINGS_GROUPS = [
   {
     id: 'check',
     label: 'Check fairness',
-    description: 'How Check reads participants and fills a contest',
+    description: 'How Check reads participants',
     summary: (config) =>
-      `${config.participantSource}  ·  ${config.check.fillMissing ? 'fill missing' : 'no fill'}`,
+      config.participantSource === 'groupMembers' ? 'group members' : 'contest registrants',
     fields: [
       {
         key: 'DAJYU_PARTICIPANT_SOURCE',
@@ -118,35 +118,14 @@ const SETTINGS_GROUPS = [
         default: (config) => config.participantSource,
         env: (value) => ({ DAJYU_PARTICIPANT_SOURCE: value }),
       },
-      {
-        key: 'DAJYU_CHECK_CONTEST',
-        label: 'Preferred contest',
-        type: 'text',
-        description: 'Contest id or title; empty means the upcoming-contest picker',
-        hint: 'Empty uses the picker. A value only pre-selects an upcoming contest.',
-        display: (config) => config.check.contest || '(upcoming picker)',
-        default: (config) => config.check.contest || '',
-        validate: () => true,
-        env: (value) => ({ DAJYU_CHECK_CONTEST: String(value ?? '').trim() }),
-      },
-      {
-        key: 'DAJYU_CHECK_FILL_MISSING',
-        label: 'Fill missing slots',
-        type: 'boolean',
-        description: 'Add problems until the mashup reaches the rating count',
-        display: (config) => (config.check.fillMissing ? 'enabled' : 'disabled'),
-        default: (config) => (config.check.fillMissing ? 'true' : 'false'),
-        env: (value) => ({ DAJYU_CHECK_FILL_MISSING: value }),
-      },
     ],
   },
   {
     id: 'problems',
     label: 'Problem selection',
-    description: 'Ratings, difficulty order, tags and handle filters',
+    description: 'Ratings and tags for the fairness pool',
     summary: (config) =>
-      `${config.ratings.length} slots  ·  ${config.shuffleRatings ? 'shuffled' : 'ordered'}  ·  ` +
-      `${config.tags.exclude.length} excluded tag(s)`,
+      `${config.ratings.length} slots  ·  ${config.tags.exclude.length} excluded tag(s)`,
     fields: [
       {
         key: 'DAJYU_RATINGS',
@@ -161,15 +140,6 @@ const SETTINGS_GROUPS = [
             DAJYU_PROBLEM_COUNT: String(ratings.length),
           };
         },
-      },
-      {
-        key: 'DAJYU_SHUFFLE_RATINGS',
-        label: 'Shuffle slots',
-        type: 'boolean',
-        description: 'Randomise the difficulty curve on every Check run',
-        display: (config) => (config.shuffleRatings ? 'enabled' : 'disabled'),
-        default: (config) => (config.shuffleRatings ? 'true' : 'false'),
-        env: (value) => ({ DAJYU_SHUFFLE_RATINGS: value }),
       },
       {
         key: 'DAJYU_INCLUDE_TAGS',
@@ -192,43 +162,6 @@ const SETTINGS_GROUPS = [
         default: (config) => config.tags.exclude.join(','),
         validate: () => true,
         env: (value) => ({ DAJYU_EXCLUDE_TAGS: splitList(value).join(',') }),
-      },
-      {
-        key: 'DAJYU_MIN_CONTEST_ID',
-        label: 'Minimum contest id',
-        type: 'text',
-        description: 'Skip problems from contests older than this id',
-        display: (config) => String(config.minContestId),
-        default: (config) => String(config.minContestId),
-        validate: (value) =>
-          String(value ?? '').trim() === '' || positiveInteger(value, 'Minimum contest id'),
-        env: (value) => ({ DAJYU_MIN_CONTEST_ID: String(value ?? '').trim() }),
-      },
-      {
-        key: 'DAJYU_EXTRA_HANDLES',
-        label: 'Extra handles',
-        type: 'text',
-        description: 'Additional handles included by Check, such as guests',
-        hint: 'Comma separated. Empty = none.',
-        display: (config) => config.extraHandles.join(', ') || '(none)',
-        default: (config) => config.extraHandles.join(','),
-        validate: () => true,
-        env: (value) => ({
-          DAJYU_EXTRA_HANDLES: splitList(value).map(normalizeHandle).join(','),
-        }),
-      },
-      {
-        key: 'DAJYU_IGNORE_HANDLES',
-        label: 'Ignored handles',
-        type: 'text',
-        description: 'Handles whose solves are not counted during Check',
-        hint: 'Comma separated. Empty = none.',
-        display: (config) => config.ignoreHandles.join(', ') || '(none)',
-        default: (config) => config.ignoreHandles.join(','),
-        validate: () => true,
-        env: (value) => ({
-          DAJYU_IGNORE_HANDLES: splitList(value).map(normalizeHandle).join(','),
-        }),
       },
     ],
   },
@@ -268,44 +201,6 @@ const SETTINGS_GROUPS = [
         default: (config) => config.mashup.startTime,
         validate: timeError,
         env: (value) => ({ DAJYU_START_TIME: String(value).trim() }),
-      },
-    ],
-  },
-  {
-    id: 'ai',
-    label: 'AI analysis',
-    description: 'Groq primary with a Gemini fallback',
-    summary: (config) =>
-      config.ai.enabled ? `enabled  ·  ${config.ai.model}` : 'disabled',
-    fields: [
-      {
-        key: 'DAJYU_AI_ENABLED',
-        label: 'AI analysis',
-        type: 'boolean',
-        description: 'Enable the optional AI analysis menu',
-        display: (config) => (config.ai.enabled ? 'enabled' : 'disabled'),
-        default: (config) => (config.ai.enabled ? 'true' : 'false'),
-        env: (value) => ({ DAJYU_AI_ENABLED: value }),
-      },
-      {
-        key: 'DAJYU_AI_MODEL',
-        label: 'Groq model',
-        type: 'text',
-        description: 'Primary model, served by Groq',
-        display: (config) => config.ai.model,
-        default: (config) => config.ai.model,
-        validate: (value) => (value.trim() ? true : 'Groq model is required'),
-        env: (value) => ({ DAJYU_AI_MODEL: String(value).trim() }),
-      },
-      {
-        key: 'DAJYU_AI_FALLBACK_MODEL',
-        label: 'Gemini model',
-        type: 'text',
-        description: 'Fallback model, served by Gemini',
-        display: (config) => config.ai.fallbackModel,
-        default: (config) => config.ai.fallbackModel,
-        validate: (value) => (value.trim() ? true : 'Gemini model is required'),
-        env: (value) => ({ DAJYU_AI_FALLBACK_MODEL: String(value).trim() }),
       },
     ],
   },
@@ -442,7 +337,7 @@ async function pickAccountGroup(config, state) {
 
 /** Interactive slot editor for the default problem ratings. */
 async function editProblemSlots(field, config) {
-  let slots = [...config.ratings];
+  const slots = [...config.ratings];
   const initial = slots.join(',');
   let saved = false;
 
@@ -488,11 +383,6 @@ async function editProblemSlots(field, config) {
       value: 'add',
       description: `Add a slot with rating ${MIN_RATING}`,
     });
-    choices.push({
-      name: `${style.muted('◇')}  Set slot count`,
-      value: 'count',
-      description: 'Grow or shrink the list to an exact problem count',
-    });
     choices.push(backChoice('Back to problem selection'));
 
     let selected;
@@ -523,34 +413,6 @@ async function editProblemSlots(field, config) {
       const rating = await promptRating('Rating for the new slot:', MIN_RATING);
       if (rating === BACK) continue;
       slots.push(rating);
-      await persist();
-      continue;
-    }
-
-    if (selected === 'count') {
-      let countText;
-      try {
-        countText = await askInput({
-          message: 'How many problem slots?',
-          default: String(slots.length),
-        });
-      } catch (error) {
-        if (isBackError(error)) continue;
-        throw error;
-      }
-
-      const count = Number(String(countText).trim());
-      if (!Number.isInteger(count) || count < 1 || count > MAX_SLOTS) {
-        warn(`Use a whole number between 1 and ${MAX_SLOTS}.`);
-        continue;
-      }
-
-      if (count < slots.length) warn(`Removed ${slots.length - count} slot(s).`);
-      if (count > slots.length) {
-        while (slots.length < count) slots.push(MIN_RATING);
-      } else {
-        slots = slots.slice(0, count);
-      }
       await persist();
       continue;
     }

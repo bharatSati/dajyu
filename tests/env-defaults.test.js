@@ -24,10 +24,6 @@ test('.env values override the JSON config', () => {
     DAJYU_TITLE_TEMPLATE: 'Chole_Bhature ({n}) - {date}',
     DAJYU_DURATION_MINUTES: '90',
     DAJYU_START_TIME: '22:30',
-    DAJYU_SHUFFLE_RATINGS: 'false',
-    DAJYU_AI_ENABLED: 'true',
-    DAJYU_AI_MODEL: 'openai/gpt-oss-120b',
-    DAJYU_AI_FALLBACK_MODEL: 'gemini-3.8-flash',
   });
 
   assert.equal(config.handle, 'bharatSati');
@@ -45,9 +41,6 @@ test('.env values override the JSON config', () => {
   assert.equal(config.mashup.titleTemplate, 'Chole_Bhature ({n}) - {date}');
   assert.equal(config.mashup.durationMinutes, 90);
   assert.equal(config.mashup.startTime, '22:30');
-  assert.equal(config.shuffleRatings, false);
-  assert.equal(config.ai.enabled, true);
-  assert.equal(config.ai.model, 'openai/gpt-oss-120b');
   assert.deepEqual(validateConfig(config), []);
 });
 
@@ -78,7 +71,6 @@ test('empty .env values keep the built-in defaults', () => {
   assert.equal(config.problemCount, DEFAULT_CONFIG.problemCount);
   assert.equal(config.mashup.durationMinutes, DEFAULT_CONFIG.mashup.durationMinutes);
   assert.equal(config.mashup.startTime, DEFAULT_CONFIG.mashup.startTime);
-  assert.equal(config.shuffleRatings, DEFAULT_CONFIG.shuffleRatings);
   assert.equal(config.minContestId, DEFAULT_CONFIG.minContestId);
   assert.equal(config.participantSource, 'registrants');
   assert.equal(config.check.contest, '');

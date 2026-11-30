@@ -10,7 +10,6 @@ export const DEFAULT_CONFIG = {
   participantSource: 'registrants',
   problemCount: 10,
   ratings: [800, 900, 1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700],
-  shuffleRatings: true,
   tags: {
     include: [],
     exclude: ['*special', 'interactive'],
@@ -26,15 +25,6 @@ export const DEFAULT_CONFIG = {
     titleTemplate: 'Practice Mashup #{n}',
     durationMinutes: 120,
     startTime: '23:00',
-  },
-  ai: {
-    enabled: false,
-    provider: 'groq',
-    fallbackProvider: 'gemini',
-    model: 'openai/gpt-oss-120b',
-    fallbackModel: 'gemini-3.8-flash',
-    apiKeyEnv: 'GROQ_API_KEY',
-    fallbackApiKeyEnv: 'GEMINI_API_KEY',
   },
 };
 
@@ -98,10 +88,6 @@ export function applyEnvDefaults(config, env = process.env) {
     next.problemCount = problemCount;
   }
 
-  // Randomise the slot order (difficulty curve) unless explicitly disabled.
-  const shuffleRatings = parseBoolean(env.DAJYU_SHUFFLE_RATINGS);
-  if (shuffleRatings !== undefined) next.shuffleRatings = shuffleRatings;
-
   if (env.DAJYU_INCLUDE_TAGS !== undefined) {
     next.tags = { ...next.tags, include: parseList(env.DAJYU_INCLUDE_TAGS) };
   }
@@ -139,21 +125,6 @@ export function applyEnvDefaults(config, env = process.env) {
 
   const startTime = env.DAJYU_START_TIME?.trim();
   if (startTime) next.mashup = { ...next.mashup, startTime };
-
-  const aiEnabled = parseBoolean(env.DAJYU_AI_ENABLED);
-  if (aiEnabled !== undefined) next.ai = { ...next.ai, enabled: aiEnabled };
-
-  const provider = env.DAJYU_AI_PROVIDER?.trim();
-  if (provider) next.ai = { ...next.ai, provider };
-
-  const fallbackProvider = env.DAJYU_AI_FALLBACK_PROVIDER?.trim();
-  if (fallbackProvider) next.ai = { ...next.ai, fallbackProvider };
-
-  const model = env.DAJYU_AI_MODEL?.trim();
-  if (model) next.ai = { ...next.ai, model };
-
-  const fallbackModel = env.DAJYU_AI_FALLBACK_MODEL?.trim();
-  if (fallbackModel) next.ai = { ...next.ai, fallbackModel };
 
   return next;
 }
@@ -231,10 +202,6 @@ export function validateConfig(config) {
     errors.push('problemCount must be a positive integer');
   }
 
-  if (typeof config.shuffleRatings !== 'boolean') {
-    errors.push('shuffleRatings must be true or false');
-  }
-
   if (!['groupMembers', 'registrants'].includes(config.participantSource)) {
     errors.push('participantSource must be "groupMembers" or "registrants"');
   }
@@ -269,19 +236,6 @@ export function validateConfig(config) {
 
   if (!Array.isArray(config.tags?.include) || !Array.isArray(config.tags?.exclude)) {
     errors.push('tags.include and tags.exclude must be arrays');
-  }
-
-  if (config.ai?.enabled) {
-    if (config.ai.provider !== 'groq') {
-      errors.push('ai.provider must be "groq"');
-    }
-    if (config.ai.fallbackProvider !== 'gemini') {
-      errors.push('ai.fallbackProvider must be "gemini"');
-    }
-    if (!config.ai.model) errors.push('ai.model is required when AI is enabled');
-    if (!config.ai.fallbackModel) {
-      errors.push('ai.fallbackModel is required when AI is enabled');
-    }
   }
 
   return errors;

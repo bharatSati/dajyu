@@ -36,26 +36,12 @@ test('mashup.startTime must be a valid 24-hour time', () => {
   assert.match(validateConfig(config).join('\n'), /startTime must be HH:MM/);
 });
 
-test('shuffleRatings must be a boolean', () => {
-  const config = { ...structuredClone(DEFAULT_CONFIG), shuffleRatings: 'yes' };
-  assert.match(validateConfig(config).join('\n'), /shuffleRatings must be true or false/);
-});
-
 test('check.contest and check.fillMissing are validated', () => {
   const config = structuredClone(DEFAULT_CONFIG);
   config.check = { contest: 123, fillMissing: 'yes' };
   const errors = validateConfig(config).join('\n');
   assert.match(errors, /check.contest must be a string/);
   assert.match(errors, /check.fillMissing must be true or false/);
-});
-
-test('AI uses groq with gemini fallback', () => {
-  const config = structuredClone(DEFAULT_CONFIG);
-  config.ai.enabled = true;
-  assert.deepEqual(validateConfig(config), []);
-
-  config.ai.fallbackProvider = 'anthropic';
-  assert.match(validateConfig(config).join('\n'), /fallbackProvider must be "gemini"/);
 });
 
 test('handles and group codes are normalised', () => {

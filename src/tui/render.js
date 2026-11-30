@@ -224,11 +224,12 @@ export function showStats(items) {
 
 /**
  * A minimal plan table: no box, no row separators, one header rule.
- * Returns `{ keep, replace, fill }` counts.
+ * Returns `{ keep, replace, remove, fill }` counts.
  */
 export function showPlan(plan) {
   const keep = plan.keep.length;
   const replace = plan.replace.length;
+  const remove = plan.remove?.length ?? 0;
   const fill = plan.fill.length;
 
   const total = Math.min(terminalWidth() - INDENT.length, 100);
@@ -269,6 +270,10 @@ export function showPlan(plan) {
     row('↻ REPLACE', style.warning, entry.old.index, problem, entry.new.rating);
   }
 
+  for (const problem of plan.remove ?? []) {
+    row(`${symbols.cross} REMOVE`, style.danger, problem.index, style.text(problem.name), problem.rating);
+  }
+
   for (const problem of plan.fill) {
     row('+ ADD', style.brand, '—', style.text(problem.name), problem.rating);
   }
@@ -276,12 +281,13 @@ export function showPlan(plan) {
   const parts = [
     `${style.success(String(keep))} ${style.muted('kept')}`,
     `${replace > 0 ? style.warning(String(replace)) : style.muted(String(replace))} ${style.muted('replaced')}`,
+    `${remove > 0 ? style.danger(String(remove)) : style.muted(String(remove))} ${style.muted('removed')}`,
     `${fill > 0 ? style.brand(String(fill)) : style.muted(String(fill))} ${style.muted('added')}`,
   ];
   console.log();
   console.log(INDENT + parts.join(style.faint(`   ${symbols.bullet}   `)));
 
-  return { keep, replace, fill };
+  return { keep, replace, remove, fill };
 }
 
 /** A left-bar result block, used for success, warnings, and errors. */

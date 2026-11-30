@@ -59,11 +59,6 @@ function menuChoices(restartRequired) {
       description: 'Ban solved problems and refill every slot fairly',
     },
     {
-      name: `${style.muted('◇')}  Analyse a mashup (AI)`,
-      value: 'analyse',
-      description: 'Difficulty and tag review — coming soon',
-    },
-    {
       name: `${style.muted('◇')}  Settings`,
       value: 'settings',
       description: 'Edit the defaults written to .env',
@@ -258,12 +253,6 @@ async function main() {
             if (error.name === 'ExitPromptError' || error.name === 'SessionError') throw error;
             showErrorPanel('Check did not finish', String(error.message).split('\n'));
           }
-          break;
-        case 'analyse':
-          showNotice(
-            'AI analysis is coming soon',
-            'Check already builds the fair problem set. AI difficulty and tag review will be added here.',
-          );
           break;
         case 'settings': {
           try {

@@ -134,6 +134,112 @@ test('planCheck fills to the intended count with distinct ratings', () => {
   assert.equal(ratings.includes(1200), true);
 });
 
+test('planCheck removes surplus problems down to the problem count', () => {
+  const current = [
+    problem(1, 'A', 'One', 800),
+    problem(2, 'B', 'Two', 900),
+    problem(3, 'C', 'Three', 1000),
+  ];
+
+  const plan = planCheck({
+    current,
+    banned: createBanned(),
+    pool: new Map(),
+    desiredRatings: [800, 900],
+    problemCount: 2,
+  });
+
+  assert.deepEqual(plan.keep.map((entry) => entry.name), ['One', 'Two']);
+  assert.deepEqual(plan.remove.map((entry) => entry.name), ['Three']);
+  assert.equal(plan.replace.length, 0);
+  assert.equal(plan.fill.length, 0);
+  assert.equal(plan.expected.length, 2);
+});
+
+test('planCheck drops a surplus problem without replacing it', () => {
+  const current = [
+    problem(1, 'A', 'One', 800),
+    problem(2, 'B', 'Two', 900),
+    problem(3, 'C', 'Solved', 1000),
+  ];
+  const banned = createBanned();
+  addBanned(banned, { name: 'Solved', rating: 1000 });
+
+  const plan = planCheck({
+    current,
+    banned,
+    pool: new Map([[1000, [problem(4, 'D', 'Clean', 1000)]]]),
+    desiredRatings: [800, 900],
+    problemCount: 2,
+  });
+
+  assert.deepEqual(plan.remove.map((entry) => entry.name), ['Solved']);
+  assert.equal(plan.replace.length, 0);
+  assert.deepEqual(plan.expected.map((entry) => entry.name), ['One', 'Two']);
+});
+
+test('planCheck prefers a clean problem over replacing a solved one', () => {
+  const current = [
+    problem(1, 'A', 'Solved', 1000),
+    problem(2, 'B', 'Clean', 1000),
+  ];
+  const banned = createBanned();
+  addBanned(banned, { name: 'Solved', rating: 1000 });
+  const pool = new Map([[1000, [problem(3, 'C', 'Spare', 1000)]]]);
+
+  const plan = planCheck({
+    current,
+    banned,
+    pool,
+    desiredRatings: [1000],
+    problemCount: 1,
+  });
+
+  assert.deepEqual(plan.keep.map((entry) => entry.name), ['Clean']);
+  assert.equal(plan.replace.length, 0);
+  assert.deepEqual(plan.remove.map((entry) => entry.name), ['Solved']);
+  assert.equal(plan.fill.length, 0);
+});
+
+test('planCheck honours duplicate ratings in the settings', () => {
+  const current = [
+    problem(1, 'A', 'One', 1000),
+    problem(2, 'B', 'Two', 1000),
+    problem(3, 'C', 'Three', 1000),
+  ];
+
+  const plan = planCheck({
+    current,
+    banned: createBanned(),
+    pool: new Map(),
+    desiredRatings: [1000, 1000],
+    problemCount: 2,
+  });
+
+  assert.deepEqual(plan.keep.map((entry) => entry.name), ['One', 'Two']);
+  assert.deepEqual(plan.remove.map((entry) => entry.name), ['Three']);
+  assert.equal(plan.fill.length, 0);
+});
+
+test('planCheck drops an unrequested rating and fills the required one', () => {
+  const current = [problem(1, 'A', 'Easy', 800), problem(2, 'B', 'High', 1400)];
+  const pool = new Map([[1000, [problem(3, 'C', 'Wanted', 1000)]]]);
+
+  const plan = planCheck({
+    current,
+    banned: createBanned(),
+    pool,
+    desiredRatings: [800, 1000],
+    problemCount: 2,
+  });
+
+  assert.deepEqual(plan.keep.map((entry) => entry.name), ['Easy']);
+  assert.deepEqual(plan.remove.map((entry) => entry.name), ['High']);
+  assert.deepEqual(plan.fill.map((entry) => entry.name), ['Wanted']);
+  assert.equal(plan.fill[0].rating, 1000);
+  assert.deepEqual(plan.expected.map((entry) => entry.rating).sort((a, b) => a - b), [800, 1000]);
+});
+
 test('planCheck can leave missing slots when fillMissing is false', () => {
   const plan = planCheck({
     current: [],

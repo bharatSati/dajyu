@@ -20,7 +20,7 @@ import {
 } from '../core/check.js';
 import { problemKey } from '../core/keys.js';
 import { mergeParticipants } from '../core/participants.js';
-import { buildPool, shuffle } from '../core/pool.js';
+import { buildPool } from '../core/pool.js';
 import { askSelect, BACK, backChoice, isBackError } from '../tui/prompts.js';
 import {
   createSpinner,
@@ -316,7 +316,9 @@ async function checkFlow({ page, config, spinner }) {
 
   // 5. Plan replacements and fills without touching Codeforces.
   spinner.start('Choosing replacements...');
-  const desiredRatings = config.shuffleRatings ? shuffle([...config.ratings]) : [...config.ratings];
+  // Hash the configured ratings as the required multiset. The order across
+  // slots does not matter, so Check reconciles by rating, not by position.
+  const desiredRatings = [...config.ratings];
   const pool = buildPool(problemset, banned, {
     minContestId: config.minContestId,
     include: config.tags.include,
@@ -333,8 +335,8 @@ async function checkFlow({ page, config, spinner }) {
   });
   spinner.succeed('Plan ready');
 
-  const changes = plan.replace.length + plan.fill.length;
-  const complete = current.length >= config.problemCount;
+  const changes = plan.remove.length + plan.replace.length + plan.fill.length;
+  const complete = plan.expected.length >= config.problemCount;
 
   showSection('Summary', `${participants.length} participant(s)`);
   showStats([
@@ -342,7 +344,7 @@ async function checkFlow({ page, config, spinner }) {
     { label: 'Ban hash', value: bannedCount(banned), tone: 'warning' },
     {
       label: 'Problems',
-      value: `${current.length} / ${config.problemCount}`,
+      value: `${plan.expected.length} / ${config.problemCount}`,
       tone: complete ? 'success' : 'warning',
     },
   ]);
@@ -384,14 +386,15 @@ async function checkFlow({ page, config, spinner }) {
     return null;
   }
 
-  // 6. Remove banned problems first so their letters become free again.
-  if (plan.replace.length > 0) {
-    spinner.start(`Removing ${plan.replace.length} banned problem(s)...`);
+  // 6. Remove banned and surplus problems first so their letters become free again.
+  const removals = [...plan.remove, ...plan.replace.map((entry) => entry.old)];
+  if (removals.length > 0) {
+    spinner.start(`Removing ${removals.length} problem(s)...`);
     const removed = await deleteContestProblems(
       page,
       config.groupCode,
       contest.contestId,
-      plan.replace.map((entry) => entry.old),
+      removals,
     );
     page = removed.page;
     spinner.succeed(`Removed ${removed.deleted.length} problem(s)`);
@@ -440,7 +443,7 @@ async function checkFlow({ page, config, spinner }) {
         'Changes',
         `${style.warning(String(plan.replace.length))} replaced   ${style.accent(
           String(plan.fill.length),
-        )} added`,
+        )} added   ${style.danger(String(plan.remove.length))} removed`,
       ],
     ]),
     url,

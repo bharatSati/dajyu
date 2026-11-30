@@ -25,13 +25,12 @@ Built with **Node.js**, **Playwright** (authenticated browser automation) and th
 13. [Module Reference](#module-reference)
 14. [Codeforces API Usage and Rate Limits](#codeforces-api-usage-and-rate-limits)
 15. [Browser Automation (Playwright)](#browser-automation-playwright)
-16. [AI Analysis (Optional)](#ai-analysis-optional)
-17. [Edge Cases and Guarantees](#edge-cases-and-guarantees)
-18. [Known Limitations](#known-limitations)
-19. [Testing](#testing)
-20. [Troubleshooting](#troubleshooting)
-21. [Design Principles](#design-principles)
-22. [Roadmap](#roadmap)
+16. [Edge Cases and Guarantees](#edge-cases-and-guarantees)
+17. [Known Limitations](#known-limitations)
+18. [Testing](#testing)
+19. [Troubleshooting](#troubleshooting)
+20. [Design Principles](#design-principles)
+21. [Roadmap](#roadmap)
 
 ---
 
@@ -54,9 +53,8 @@ Dajyu automates creation, adding, scheduling and the fairness check. Create make
 |---|---|
 | **Session check** | On startup, verifies you are logged in to the correct Codeforces account and can manage the configured group. |
 | **Create mashup** | Creates an **empty** mashup (no problems yet), adds it to the group, schedules it at 23:00 local time (today or tomorrow if 23:00 has passed), and returns the group link to share. No `user.status` calls are made. |
-| **Check mashups** | Reads the latest (or chosen) mashup's **registrants plus the contest creator**, builds the ban hash from their accepted submissions (keeping each problem's rating), replaces every problem someone solved with an unsolved problem of the **same rating**, fills missing slots up to `DAJYU_PROBLEM_COUNT`, then verifies the result. |
-| **AI analysis** *(optional)* | *(planned)* Ask questions about a mashup's difficulty curve, duration, balance and more. Advisory only: it never changes contests. |
-| **Settings** | Interactive editor for the defaults in `.env`: handle, group, participant source, preferred contest, problem slots, tags, handle filters, mashup title/duration/start time and AI models. Group can be picked from the account's own Codeforces groups. Changes are written without touching comments or secrets. Most apply immediately; handle/group changes lock Create and Check until Dajyu is restarted. |
+| **Check mashups** | Reads the latest (or chosen) mashup's **registrants plus the contest creator**, builds the ban hash from their accepted submissions (keeping each problem's rating), replaces every problem someone solved with an unsolved problem of the **same rating**, keeps only problems whose rating still has a slot in `DAJYU_RATINGS`, removes the rest, fills every missing rating, then verifies the result. |
+| **Settings** | Interactive editor for the common defaults in `.env`: handle, group, participant source, problem slots, tags, and mashup title/duration/start time. Group can be picked from the account's own Codeforces groups. Advanced filters (preferred contest, fill missing, minimum contest id, extra/ignored handles) stay editable directly in `.env`. Changes are written without touching comments or secrets. Most apply immediately; handle/group changes lock Create and Check until Dajyu is restarted. |
 
 ---
 
@@ -97,7 +95,6 @@ The ban hash is rebuilt from scratch on every Check, from the contest's **curren
 | Data source | Codeforces public API (`https://codeforces.com/api/`) |
 | Config storage | `.env` for defaults, with `~/.dajyu/config.json` as a fallback |
 | Secrets | `.env` file (loaded with `dotenv`) |
-| AI (optional) | Groq (`groq-sdk`) with automatic Gemini fallback (`@google/genai`) |
 | Tests | `node:test` (built-in) |
 
 ---
@@ -108,7 +105,6 @@ The ban hash is rebuilt from scratch on every Check, from the contest's **curren
 - Google Chrome installed (recommended). If it is missing, Dajyu falls back to Playwright's bundled Chromium.
 - A Codeforces account that is a **manager/admin of the target group** (required to add contests to it)
 - Internet access to `codeforces.com`
-- *(Optional)* A Groq API key for the Analysis feature (a Gemini key is optional and used as fallback)
 
 ---
 
@@ -177,7 +173,6 @@ DAJYU_CHECK_CONTEST=
 DAJYU_CHECK_FILL_MISSING=true
 DAJYU_RATINGS=800,900,1000,1100,1200,1300,1400,1500,1600,1700
 DAJYU_PROBLEM_COUNT=10
-DAJYU_SHUFFLE_RATINGS=true
 DAJYU_INCLUDE_TAGS=
 DAJYU_EXCLUDE_TAGS=*special,interactive
 DAJYU_MIN_CONTEST_ID=1000
@@ -187,13 +182,6 @@ DAJYU_IGNORE_HANDLES=
 DAJYU_TITLE_TEMPLATE="Chole_Bhature ({n}) - {date}"
 DAJYU_DURATION_MINUTES=120
 DAJYU_START_TIME=23:00
-
-DAJYU_AI_ENABLED=false
-DAJYU_AI_MODEL=openai/gpt-oss-120b
-DAJYU_AI_FALLBACK_MODEL=gemini-3.8-flash
-
-GROQ_API_KEY=gsk_...
-GEMINI_API_KEY=AIza...
 ```
 
 | Variable | Default | Description |
@@ -203,9 +191,8 @@ GEMINI_API_KEY=AIza...
 | `DAJYU_PARTICIPANT_SOURCE` | `registrants` | `registrants` (the contest's own registrants) or `groupMembers`. The creator (`DAJYU_HANDLE`) is always added on top. Used by Check. |
 | `DAJYU_CHECK_CONTEST` | *(empty)* | Contest to check. Accepts a contest id or part of a title. Check always shows a picker with every **upcoming** contest, newest first, with the latest selected by default. A configured contest is pre-selected only if it is still upcoming; a started or unknown value is ignored with a warning. |
 | `DAJYU_CHECK_FILL_MISSING` | `true` | Add problems until the mashup reaches `DAJYU_PROBLEM_COUNT`. |
-| `DAJYU_RATINGS` | `800,900,1000,1100,1200,1300,1400,1500,1600,1700` | Problem-selection defaults: one target rating per slot, comma separated. Not used by Create (which adds no problems). |
-| `DAJYU_PROBLEM_COUNT` | `10` | Number of problems for problem selection. Must equal the number of ratings; leave empty to follow `DAJYU_RATINGS`. |
-| `DAJYU_SHUFFLE_RATINGS` | `true` | Shuffle the slot order on every problem-selection run (random difficulty curve). Set `false` to keep the exact `DAJYU_RATINGS` order. |
+| `DAJYU_RATINGS` | `800,900,1000,1100,1200,1300,1400,1500,1600,1700` | Problem-selection defaults: the required rating multiset, one rating per slot, comma separated. Duplicates mean multiple slots at that rating. Not used by Create (which adds no problems). |
+| `DAJYU_PROBLEM_COUNT` | `10` | Number of problems for problem selection. Must equal the number of ratings; leave empty to follow `DAJYU_RATINGS`. Check keeps exactly this rating multiset. |
 | `DAJYU_INCLUDE_TAGS` | *(empty)* | If set, a problem must have at least one of these tags. |
 | `DAJYU_EXCLUDE_TAGS` | `*special,interactive` | A problem with any of these tags is never picked. |
 | `DAJYU_MIN_CONTEST_ID` | `1000` | Skip problems older than this contest id. |
@@ -214,10 +201,6 @@ GEMINI_API_KEY=AIza...
 | `DAJYU_TITLE_TEMPLATE` | `Mashup ({n}) - {date}` | New mashup title. Placeholders: `{n}`, `{date}` (scheduled start date), `{group}`, `{handle}`. |
 | `DAJYU_DURATION_MINUTES` | `120` | Mashup duration in minutes. |
 | `DAJYU_START_TIME` | `23:00` | Local 24-hour start time. If it has passed today, the mashup is scheduled for tomorrow. |
-| `DAJYU_AI_ENABLED` | `false` | Enables the optional AI analysis menu. |
-| `DAJYU_AI_PROVIDER` / `DAJYU_AI_FALLBACK_PROVIDER` | `groq` / `gemini` | AI provider order. Groq is tried first, Gemini is the fallback. |
-| `DAJYU_AI_MODEL` / `DAJYU_AI_FALLBACK_MODEL` | `openai/gpt-oss-120b` / `gemini-3.8-flash` | Model names. |
-| `GROQ_API_KEY` / `GEMINI_API_KEY` | *(empty)* | Optional AI secrets. Only needed when `DAJYU_AI_ENABLED=true`. |
 
 ### Fallback `config.json`
 
@@ -230,22 +213,12 @@ GEMINI_API_KEY=AIza...
   "participantSource": "registrants",
   "problemCount": 10,
   "ratings": [800, 900, 1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700],
-  "shuffleRatings": true,
   "tags": { "include": [], "exclude": ["*special", "interactive"] },
   "minContestId": 1000,
   "extraHandles": [],
   "ignoreHandles": [],
   "check": { "contest": "", "fillMissing": true },
-  "mashup": { "titleTemplate": "Practice Mashup #{n}", "durationMinutes": 120, "startTime": "23:00" },
-  "ai": {
-    "enabled": false,
-    "provider": "groq",
-    "fallbackProvider": "gemini",
-    "model": "openai/gpt-oss-120b",
-    "fallbackModel": "gemini-3.8-flash",
-    "apiKeyEnv": "GROQ_API_KEY",
-    "fallbackApiKeyEnv": "GEMINI_API_KEY"
-  }
+  "mashup": { "titleTemplate": "Practice Mashup #{n}", "durationMinutes": 120, "startTime": "23:00" }
 }
 ```
 
@@ -258,9 +231,8 @@ GEMINI_API_KEY=AIza...
 | `DAJYU_PARTICIPANT_SOURCE` | `participantSource` | `"registrants"` \| `"groupMembers"` | Who counts as a participant during Check. Defaults to the contest's registrants. The creator (`handle`) is always included on top. |
 | `DAJYU_CHECK_CONTEST` | `check.contest` | string | Preferred contest. Check always lists the upcoming group contests (latest first, latest selected by default); a configured id/title is pre-selected only if it is still upcoming. |
 | `DAJYU_CHECK_FILL_MISSING` | `check.fillMissing` | boolean | Fill the contest up to `problemCount` when it has fewer problems. |
-| `DAJYU_PROBLEM_COUNT` | `problemCount` | number | Number of problems for problem selection. Must equal `ratings.length`. Create does not add problems. |
+| `DAJYU_PROBLEM_COUNT` | `problemCount` | number | Number of problems for problem selection. Must equal `ratings.length`. Check enforces exactly this rating multiset (kept, replaced or filled); Create does not add problems. |
 | `DAJYU_RATINGS` | `ratings` | number[] | Target rating per slot, in order (slot A, B, C…). Ratings are multiples of 100. |
-| `DAJYU_SHUFFLE_RATINGS` | `shuffleRatings` | boolean | Randomise the slot/difficulty order on every problem-selection run. |
 | `DAJYU_INCLUDE_TAGS` | `tags.include` | string[] | If non-empty, a problem must have **at least one** of these tags. |
 | `DAJYU_EXCLUDE_TAGS` | `tags.exclude` | string[] | A problem with **any** of these tags is never picked. `*special` is recommended. |
 | `DAJYU_MIN_CONTEST_ID` | `minContestId` | number | Skip very old problems (contest ID below this). Optional. |
@@ -269,7 +241,6 @@ GEMINI_API_KEY=AIza...
 | `DAJYU_TITLE_TEMPLATE` | `mashup.titleTemplate` | string | Title for new mashups. `{n}` is the next number, `{date}` is the scheduled start date, plus `{group}` and `{handle}`. |
 | `DAJYU_DURATION_MINUTES` | `mashup.durationMinutes` | number | Mashup duration in minutes. |
 | `DAJYU_START_TIME` | `mashup.startTime` | string | Local 24-hour start time (`HH:MM`). Today if still ahead, otherwise tomorrow. |
-| `DAJYU_AI_*` | `ai.*` | object | Optional AI analysis settings. Groq is primary and Gemini is the automatic fallback. |
 
 Use **Settings** in the main menu to edit these values interactively, or edit `.env` / `~/.dajyu/config.json` directly. The menu writes to `.env`, so its changes win over `config.json`.
 
@@ -287,7 +258,6 @@ $ dajyu
 ? What do you want to do?
 ❯ +  Create a mashup
   ✓  Check a mashup
-  ◇  Analyse a mashup (AI)
   ◇  Settings
   ✕  Exit
 ```
@@ -298,10 +268,9 @@ Select **Settings** to change the defaults that live in `.env`:
   ◆ SETTINGS  .env defaults
 ◆ Which settings?
 ❯ Account & group     bharatSati  ·  chole_bhature
-  Check fairness      registrants  ·  fill missing
-  Problem selection   10 slots  ·  shuffled  ·  2 excluded tag(s)
+  Check fairness      contest registrants
+  Problem selection   10 slots  ·  2 excluded tag(s)
   Mashup defaults     120 min  ·  starts 23:00
-  AI analysis         disabled
   →  Back to main menu
 ```
 
@@ -316,13 +285,12 @@ Selecting **Group** shows the account's Codeforces groups (current one marked); 
   Slot  2  900
   ...
   +  Add slot
-  ◇  Set slot count
   →  Back to problem selection
 ```
 
 - Select a slot to change its rating or delete it.
 - Ratings are chosen from a palette (800–3500, steps of 100), so an invalid rating cannot be typed.
-- **Add slot** appends one slot; **Set slot count** grows or shrinks the list to an exact problem count.
+- **Add slot** appends one slot; delete a slot to reduce the count.
 - Each change writes both `DAJYU_RATINGS` and `DAJYU_PROBLEM_COUNT` immediately.
 
 Changing **Handle** or **Group** locks the main menu until restart:
@@ -332,7 +300,6 @@ Changing **Handle** or **Group** locks the main menu until restart:
 ◆ What do you want to do?
 - +  Create a mashup restart required
 - ✓  Check a mashup restart required
-  ◇  Analyse a mashup (AI)
 ❯ ◇  Settings
   ✕  Exit and restart
 ```
@@ -410,27 +377,29 @@ https://codeforces.com/group/<groupCode>/contest/<contestId>
 7. Download the problemset and build `pool` ONCE
 8. Read the contest's current problems; resolve each exact source code (reading
    the editor when a title is shared by several problems) and look up its rating
-9. For each current problem: if isBanned(problem) → plan pool[same rating].pop()
-10. If there are fewer problems than DAJYU_PROBLEM_COUNT, fill the missing slots
-    with distinct ratings from DAJYU_RATINGS
-11. Show the plan (KEEP / REPLACE / ADD) and confirm
-12. Playwright: delete the banned problems, add the replacements and fills
-13. Re-read the contest and verify the final list matches the plan
-14. Print the contest link
+9. Hash `DAJYU_RATINGS` into a required rating multiset (duplicates = slots)
+10. Walk the current problems in contest order:
+    - rating still has a free slot and the problem is clean → KEEP it
+    - rating still has a free slot but the problem was solved → REPLACE at the
+      same rating (clean problems are preferred, so a clean duplicate is kept
+      instead whenever one exists)
+    - rating has no free slot (or is not in the settings) → REMOVE it
+11. Every rating slot still empty in the hash is filled with a problem of exactly
+    that rating (the order across slots is shuffled, not tied to settings order)
+12. Show the plan (KEEP / REPLACE / REMOVE / ADD) and confirm
+13. Playwright: delete the removed/replaced problems, add the replacements and fills
+14. Re-read the contest and verify the final list matches the plan
+15. Print the contest link
 ```
 
 Check is **idempotent**: running it again after it finished finds nothing left to replace. A contest with no registrants yet is still filled up to the intended problem count; only the creator's solves can be banned at that point.
 
 **Recommended:** run **Check** shortly before each mashup starts. That shrinks the window in which someone could solve a problem after the check.
 
-### 4. Analyse (AI, optional — planned)
-
-Select a mashup and ask questions in a chat loop. The model receives only structured data computed by the tool (ratings, tags, solve counts, duration). It **cannot** trigger any action.
-
-### 5. Settings
+### 4. Settings
 
 ```
-1. Pick a category: account, check fairness, problem selection, mashup or AI
+1. Pick a category: account, check fairness, problem selection or mashup
 2. Pick a setting and enter its new value (Esc backs out of the field)
 3. Validate it immediately (integers, HH:MM, required fields)
 4. Update only that key in `.env`, preserving comments, order and secrets
@@ -440,9 +409,9 @@ Select a mashup and ask questions in a chat loop. The model receives only struct
 
 Most changes apply live. Only **Handle** and **Group** need a restart, because the browser session and manager permissions were verified once at startup. Changing either one writes the new value immediately, disables Create and Check, and relabels Exit as **Exit and restart**. If you change it back to the original value before restarting, the lock clears.
 
-**Group** opens a list of the account's Codeforces groups (private groups included) and verifies manager access before saving. **Problem slots** replaces the old comma-separated ratings editor: every problem is a row, and you can change its rating from a fixed palette, delete it, add a slot, or set the exact slot count. Ratings are always valid multiples of 100 between 800 and 3500, and every change rewrites both `DAJYU_RATINGS` and `DAJYU_PROBLEM_COUNT` so the two can never drift apart. Editing **Preferred contest** to empty keeps the normal upcoming-contest picker; if `config.json` still has an old `check.contest`, that value can continue to act as the fallback until it is cleared there.
+**Group** opens a list of the account's Codeforces groups (private groups included) and verifies manager access before saving. **Problem slots** replaces the old comma-separated ratings editor: every problem is a row, and you can change its rating from a fixed palette, delete it, or add a slot. Ratings are always valid multiples of 100 between 800 and 3500, and every change rewrites both `DAJYU_RATINGS` and `DAJYU_PROBLEM_COUNT` so the two can never drift apart. Check treats that list as the **exact required rating multiset**: contest problems of an unwanted rating or beyond the allowed count are removed, clean duplicates are preferred over replacing solved ones, and every missing rating is filled.
 
-API keys (`GROQ_API_KEY`, `GEMINI_API_KEY`) are secrets and are intentionally left out of the menu. Edit them directly in `.env`.
+Advanced options that are not in the menu (preferred contest, fill missing, minimum contest id, extra/ignored handles) can still be set directly in `.env` or `~/.dajyu/config.json`.
 
 ---
 
@@ -508,29 +477,46 @@ share a title can both stay available. `takeFromPool()` still uses a name-based
 
 ```js
 // core/check.js
-export function planCheck({ current, banned, pool, desiredRatings, problemCount }) {
+export function planCheck({ current, banned, pool, desiredRatings, fillMissing }) {
+  // Settings ratings are the required multiset: [1200,1300,1300] means two 1300s.
+  const required = new Map();
+  for (const rating of desiredRatings) {
+    required.set(rating, (required.get(rating) ?? 0) + 1);
+  }
+
+  // Per rating, reserve slots for clean problems first, then for solved ones.
+  // Surplus solved problems are removed instead of replaced when a clean
+  // problem of the same rating can take the slot.
+  const { keepClean, replaceSolved, missing } = reserveSlots(current, banned, required);
+
   const used = new Set(current.map(problemKey));
   const keep = [];
   const replace = [];
+  const remove = [];
 
   for (const problem of current) {
-    if (!isBanned(banned, problem)) { keep.push(problem); continue; }
-    // Same rating as the problem being removed.
-    replace.push({ old: problem, new: takeFromPool(pool, problem.rating, used) });
+    const rating = problem.rating;
+    if (!required.has(rating)) {
+      remove.push(problem);             // rating not requested by the settings
+    } else if (!isBanned(banned, problem) && takeReserved(keepClean, rating)) {
+      keep.push(problem);
+    } else if (isBanned(banned, problem) && takeReserved(replaceSolved, rating)) {
+      replace.push({ old: problem, new: takeFromPool(pool, rating, used) });
+    } else {
+      remove.push(problem);             // surplus of a requested rating
+    }
   }
 
-  // Fewer problems than intended: fill with ratings not yet present.
-  const present = new Set(
-    [...keep, ...replace.map((entry) => entry.new)].map((problem) => problem.rating),
-  );
-  const fill = desiredRatings
-    .filter((rating) => !present.has(rating))
-    .slice(0, Math.max(0, problemCount - keep.length - replace.length))
-    .map((rating) => takeFromPool(pool, rating, used));
+  // Slots still empty in the hash are filled with exactly that rating.
+  const fill = fillMissing
+    ? shuffle(missing).map((rating) => takeFromPool(pool, rating, used))
+    : [];
 
-  return { keep, replace, fill };
+  return { keep, replace, remove, fill };
 }
 ```
+
+Because the required set is a **multiset**, the final contest has exactly the requested ratings in any order; contest position is never used to decide what to keep.
 
 `takeFromPool()` throws `PoolExhaustedError(rating)` when a rating has no clean problem left, so the run stops before touching Codeforces instead of adding an unfair problem.
 
@@ -542,6 +528,7 @@ export function planCheck({ current, banned, pool, desiredRatings, problemCount 
 | Build `pool` | O(problemset size) | **1** |
 | Check one problem | O(1) | 0 |
 | Replace one problem | O(1) amortised | 0 |
+| Remove one problem | O(1) | 0 |
 
 The only real cost is the rate-limited `user.status` calls (~2 s each). Everything else is instant.
 
@@ -626,8 +613,6 @@ dajyu/
 │   ├── workflows/
 │   │   ├── create.js            # Create → add to group → schedule
 │   │   └── check.js             # Check → registrants → ban hash → replace/fill
-│   ├── ai/
-│   │   └── analyst.js           # Builds context + calls the LLM (read-only)
 │   └── tui/
 │       ├── theme.js             # Palette, gradient wordmark, prompt theme
 │       ├── prompts.js           # Inquirer prompt wrappers with the theme applied
@@ -639,7 +624,7 @@ dajyu/
 │   ├── create-core.test.js
 │   ├── check-core.test.js
 │   └── schedule.test.js
-├── .env.example                 # Template for all defaults + AI keys
+├── .env.example                 # Template for all defaults
 ├── package.json
 └── README.md
 ```
@@ -693,7 +678,7 @@ All calls go through one queue that enforces **≥ 2 s between requests**. On HT
 
 | Function | Purpose |
 |---|---|
-| `planCheck({ current, banned, pool, desiredRatings, problemCount, fillMissing })` | Returns `{ keep, replace, fill, expected }`; replacements keep the old rating, fills use distinct ratings |
+| `planCheck({ current, banned, pool, desiredRatings, problemCount, fillMissing })` | Returns `{ keep, replace, remove, fill, expected }`; reconciles the contest to the required rating multiset, preferring clean problems over replacements |
 | `assignIndices(used, count)` / `nextFreeIndex(used)` | Mirrors the mashup editor's A, B, … Z, AA index assignment |
 | `parseContestStart(value)` / `hasStarted(value)` | Parses `"Nov/30/2026 23:00UTC+5.5"` in local time |
 
@@ -763,38 +748,6 @@ Mashups in a private group are generally **not visible** through public API meth
 - Selectors are kept in one place per module so Codeforces UI changes are easy to fix.
 - Every write action (create, add to group, schedule) is followed by a **read-back verification**. If what's on Codeforces doesn't match what was intended, the tool reports the mismatch and stops.
 - Write actions always show a **confirmation prompt** first.
-
----
-
-## AI Analysis (Optional)
-
-**Purpose:** advice only. The AI never creates, edits or replaces anything.
-
-**Providers:** Groq (`openai/gpt-oss-120b` by default) is the primary provider. If a Groq request fails, the tool automatically retries with Gemini (`gemini-3.8-flash` by default). Both the model IDs and the environment variable names are configurable under `ai` in `config.json`.
-
-The model is given a compact JSON summary:
-
-```json
-{
-  "title": "Practice Mashup #12",
-  "durationMinutes": 120,
-  "participants": 24,
-  "problems": [
-    { "slot": "A", "rating": 1200, "tags": ["greedy", "math"], "globalSolvedCount": 41230 },
-    { "slot": "B", "rating": 1400, "tags": ["constructive algorithms"], "globalSolvedCount": 18402 }
-  ]
-}
-```
-
-Example questions:
-
-- Is the rating distribution balanced?
-- How long should this contest last?
-- Is the difficulty progression reasonable?
-- How many problems fit a 90-minute contest?
-- What would you improve?
-
-To enable it, set `ai.enabled = true` and put the Groq API key in `.env` as `GROQ_API_KEY`. Add `GEMINI_API_KEY` too if you want the fallback to be available.
 
 ---
 
@@ -882,7 +835,7 @@ npm test
 ## Design Principles
 
 1. **Codeforces is the source of truth.** No database and no contest history: everything is read fresh.
-2. **Deterministic, rule-based core.** Selection and validation are plain code. AI never makes decisions.
+2. **Deterministic, rule-based core.** Selection and validation are plain code.
 3. **Fetch once, look up in O(1).** One `banned` set per run instead of checking candidates one by one.
 4. **Safe by default.** When unsure (name collisions, unreachable handles), err toward fairness.
 5. **Verify every write.** Read back from Codeforces after each change.

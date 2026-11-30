@@ -29,7 +29,7 @@ test('updateEnvFile preserves comments and unrelated values', async (t) => {
       '# Dajyu defaults',
       'DAJYU_HANDLE=oldHandle',
       '# keep this comment',
-      'GROQ_API_KEY=secret-value',
+      'SOME_SECRET=secret-value',
       'DAJYU_DURATION_MINUTES=120',
       '',
     ].join('\n'),
@@ -45,7 +45,7 @@ test('updateEnvFile preserves comments and unrelated values', async (t) => {
   assert.match(saved, /^# Dajyu defaults$/m);
   assert.match(saved, /^DAJYU_HANDLE=bharatSati$/m);
   assert.match(saved, /^# keep this comment$/m);
-  assert.match(saved, /^GROQ_API_KEY=secret-value$/m);
+  assert.match(saved, /^SOME_SECRET=secret-value$/m);
   assert.match(saved, /^DAJYU_DURATION_MINUTES=90$/m);
   assert.equal(saved.endsWith('\n'), true);
 });
