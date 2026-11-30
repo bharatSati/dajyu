@@ -42,6 +42,18 @@ export async function listGroupContests(page, groupCode) {
       elements.map((cell) => cell.innerText.replace(/\s+/g, ' ').trim()),
     );
 
+    // The first cell is "<title><br><a>Enter »</a>…"; keep only the title line
+    // so callers never see the navigation links.
+    const title = await row
+      .locator('td')
+      .first()
+      .evaluate((cell) =>
+        (cell.innerText || '')
+          .split('\n')
+          .map((line) => line.replace(/\s+/g, ' ').trim())
+          .find(Boolean) ?? '',
+      );
+
     const editHref = await row
       .locator('a[href*="/contests/manage/edit/"]')
       .first()
@@ -57,7 +69,7 @@ export async function listGroupContests(page, groupCode) {
       contestId,
       contestHref,
       editHref,
-      title: cells[0] ?? '',
+      title: title || cells[0] || '',
       startTime: cells[1] ?? '',
       length: cells[2] ?? '',
       preparedBy: cells[4] ?? '',

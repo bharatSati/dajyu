@@ -8,6 +8,7 @@ import { loadConfig, normalizeGroupCode, normalizeHandle, saveConfig, validateCo
 import { ensureCorrectAccount, ensureGroupAccess, openSession } from './browser/session.js';
 import { createSpinner, fail, info, success, warn } from './tui/render.js';
 import { runCreate } from './workflows/create.js';
+import { runCheck } from './workflows/check.js';
 
 let activeContext = null;
 let shuttingDown = false;
@@ -28,7 +29,7 @@ process.on('SIGTERM', () => void shutdown(143));
 
 const MENU_CHOICES = [
   { name: 'Create mashup', value: 'create' },
-  { name: 'Check upcoming mashups', value: 'check' },
+  { name: 'Check a mashup', value: 'check' },
   { name: 'Analyse a mashup (AI)', value: 'analyse' },
   { name: 'Settings', value: 'settings' },
   { name: 'Exit', value: 'exit' },
@@ -169,7 +170,17 @@ async function main() {
           break;
         }
         case 'check':
-          notImplemented('Check upcoming mashups');
+          try {
+            const result = await runCheck({
+              page: activePage,
+              config,
+            });
+            if (result?.page) activePage = result.page;
+          } catch (error) {
+            if (error.name === 'ExitPromptError' || error.name === 'SessionError') throw error;
+            fail(error.message);
+            console.log();
+          }
           break;
         case 'analyse':
           notImplemented('Analyse a mashup (AI)');

@@ -2,7 +2,7 @@
 
 > **Dajyu** is a Codeforces mashup bot: a lightweight, terminal-based CF Mashup Manager.
 
-A lightweight, terminal-based tool that **creates, schedules and maintains Codeforces mashup contests**. Create builds an empty mashup, adds it to the configured group and schedules it at 23:00 local time (or the next day if 23:00 has passed). The fairness engine that checks every participant's solves is kept for the Check flow.
+A lightweight, terminal-based tool that **creates, schedules and maintains Codeforces mashup contests**. Create builds an empty mashup, adds it to the configured group and schedules it at 23:00 local time (or the next day if 23:00 has passed). Check then reads the contest's registrants, builds a ban hash from their solves and swaps out any problem somebody has already solved.
 
 Built with **Node.js**, **Playwright** (authenticated browser automation) and the **Codeforces API**. There is no database and no contest history: Codeforces is the single source of truth.
 
@@ -44,7 +44,7 @@ Running mashups for a group by hand looks like this:
 3. Set its start time.
 4. Later, keep the problem set fair: check who has solved what and swap problems.
 
-Dajyu automates creation, adding and scheduling now. The problem-fairness engine (`banned`, `pool`, `selector`) is kept in `core/` for the planned Check flow.
+Dajyu automates creation, adding, scheduling and the fairness check. Create makes the empty contest; Check reads who registered for it, bans the problems they have already solved, and swaps in clean problems of the same rating.
 
 ---
 
@@ -54,7 +54,7 @@ Dajyu automates creation, adding and scheduling now. The problem-fairness engine
 |---|---|
 | **Session check** | On startup, verifies you are logged in to the correct Codeforces account and can manage the configured group. |
 | **Create mashup** | Creates an **empty** mashup (no problems yet), adds it to the group, schedules it at 23:00 local time (today or tomorrow if 23:00 has passed), and returns the group link to share. No `user.status` calls are made. |
-| **Check mashups** | *(planned)* Discovers upcoming mashups in the group, re-fetches the *current* participant list, replaces any problem someone has solved with an unsolved problem of the **same rating**, and verifies the result. The fairness modules are already implemented in `core/`. |
+| **Check mashups** | Reads the latest (or chosen) mashup's **registrants**, builds the ban hash from their accepted submissions (keeping each problem's rating), replaces every problem someone solved with an unsolved problem of the **same rating**, fills missing slots up to `DAJYU_PROBLEM_COUNT`, then verifies the result. |
 | **AI analysis** *(optional)* | *(planned)* Ask questions about a mashup's difficulty curve, duration, balance and more. Advisory only: it never changes contests. |
 | **Settings** | Handle, group, problem count, per-slot ratings, tags and exclusions. Currently edited in `.env` (the interactive Settings menu is still on the roadmap). |
 
@@ -64,21 +64,22 @@ Dajyu automates creation, adding and scheduling now. The problem-fairness engine
 
 Create is intentionally cheap. It reads the group contest list (to compute `{n}`), creates an **empty** mashup, adds it to the group, and sets its start time. It does **not** download the problemset or scan anybody's submissions.
 
-The fairness engine — used by the planned Check flow and any future "fill the problems" feature — works differently:
+The fairness engine — used by Check — works differently:
 
 > **Fetch everything once, put it into a hash set (`banned`), and only ever pick from problems not in that set.**
 
 ```
-participants ──► user.status (1 call each) ──► banned = Set<problemKey>
+participants ──► user.status (1 call each) ──► banned = Map<problemKey, rating>
 problemset.problems (1 call) ──► pool[rating] = all problems − banned
 ```
 
 After that:
 
 - Checking a problem is `banned.has(key)`, which is **O(1)**.
+- The ban hash also stores each solved problem's **rating**, so a banned problem is replaced by a clean problem of the same difficulty.
 - A replacement is `pool[rating].pop()`, which is **O(1)** and **guaranteed clean**, so there is no re-checking and no retry loop.
 
-The `banned` set is rebuilt from scratch on every fairness run, so people who joined the group since last time are included automatically and newly solved problems are caught. It lives only in memory and is discarded when the run ends.
+The ban hash is rebuilt from scratch on every Check, from the contest's **current registrants**, so people who registered since last time are included automatically and newly solved problems are caught. It lives only in memory and is discarded when the run ends.
 
 **API cost for a fairness run:** `P + 1` calls (P = number of participants), no matter how many problems or replacements there are. **Create currently costs 0 API calls.**
 
@@ -168,7 +169,9 @@ cp .env.example .env
 DAJYU_HANDLE=bharatSati
 DAJYU_GROUP=chole_bhature
 
-DAJYU_PARTICIPANT_SOURCE=groupMembers
+DAJYU_PARTICIPANT_SOURCE=registrants
+DAJYU_CHECK_CONTEST=
+DAJYU_CHECK_FILL_MISSING=true
 DAJYU_RATINGS=800,900,1000,1100,1200,1300,1400,1500,1600,1700
 DAJYU_PROBLEM_COUNT=10
 DAJYU_SHUFFLE_RATINGS=true
@@ -194,7 +197,9 @@ GEMINI_API_KEY=AIza...
 |---|---|---|
 | `DAJYU_HANDLE` | *(required)* | Codeforces handle that must be logged in. If the browser is logged in as someone else, Dajyu warns and waits for you to switch. |
 | `DAJYU_GROUP` | *(required)* | Group **name** or URL code. Names are resolved to the real code (e.g. `3VfsRQbsMi`) on startup. |
-| `DAJYU_PARTICIPANT_SOURCE` | `groupMembers` | `groupMembers` or `registrants`. Used by the fairness/Check flow. |
+| `DAJYU_PARTICIPANT_SOURCE` | `registrants` | `registrants` (the contest's own registrants) or `groupMembers`. Used by Check. |
+| `DAJYU_CHECK_CONTEST` | *(empty)* | Contest to check. Accepts a contest id or part of a title. Empty falls back to `check.contest`; when that is empty too, Check uses the latest/top contest in the group. |
+| `DAJYU_CHECK_FILL_MISSING` | `true` | Add problems until the mashup reaches `DAJYU_PROBLEM_COUNT`. |
 | `DAJYU_RATINGS` | `800,900,1000,1100,1200,1300,1400,1500,1600,1700` | Problem-selection defaults: one target rating per slot, comma separated. Not used by Create (which adds no problems). |
 | `DAJYU_PROBLEM_COUNT` | `10` | Number of problems for problem selection. Must equal the number of ratings; leave empty to follow `DAJYU_RATINGS`. |
 | `DAJYU_SHUFFLE_RATINGS` | `true` | Shuffle the slot order on every problem-selection run (random difficulty curve). Set `false` to keep the exact `DAJYU_RATINGS` order. |
@@ -219,7 +224,7 @@ GEMINI_API_KEY=AIza...
 {
   "handle": "your_handle",
   "groupCode": "AbCdEf1234",
-  "participantSource": "groupMembers",
+  "participantSource": "registrants",
   "problemCount": 10,
   "ratings": [800, 900, 1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700],
   "shuffleRatings": true,
@@ -227,6 +232,7 @@ GEMINI_API_KEY=AIza...
   "minContestId": 1000,
   "extraHandles": [],
   "ignoreHandles": [],
+  "check": { "contest": "", "fillMissing": true },
   "mashup": { "titleTemplate": "Practice Mashup #{n}", "durationMinutes": 120, "startTime": "23:00" },
   "ai": {
     "enabled": false,
@@ -246,7 +252,9 @@ GEMINI_API_KEY=AIza...
 |---|---|---|---|
 | `DAJYU_HANDLE` | `handle` | string | Your Codeforces handle. Used to verify the browser session and as the `{handle}` title placeholder. |
 | `DAJYU_GROUP` | `groupCode` | string | The group's code from its URL: `codeforces.com/group/<groupCode>`. A group **name** (e.g. `chole_bhature`) is also accepted and resolved to the real code on startup. |
-| `DAJYU_PARTICIPANT_SOURCE` | `participantSource` | `"groupMembers"` \| `"registrants"` | Who counts as a participant during the fairness/Check flow. |
+| `DAJYU_PARTICIPANT_SOURCE` | `participantSource` | `"registrants"` \| `"groupMembers"` | Who counts as a participant during Check. Defaults to the contest's registrants. |
+| `DAJYU_CHECK_CONTEST` | `check.contest` | string | Contest to check. Empty = the latest/top group contest; accepts a contest id or part of a title. |
+| `DAJYU_CHECK_FILL_MISSING` | `check.fillMissing` | boolean | Fill the contest up to `problemCount` when it has fewer problems. |
 | `DAJYU_PROBLEM_COUNT` | `problemCount` | number | Number of problems for problem selection. Must equal `ratings.length`. Create does not add problems. |
 | `DAJYU_RATINGS` | `ratings` | number[] | Target rating per slot, in order (slot A, B, C…). Ratings are multiples of 100. |
 | `DAJYU_SHUFFLE_RATINGS` | `shuffleRatings` | boolean | Randomise the slot/difficulty order on every problem-selection run. |
@@ -275,7 +283,7 @@ $ dajyu
 
 ? What do you want to do?
 ❯ Create mashup
-  Check upcoming mashups
+  Check a mashup
   Analyse a mashup (AI)
   Settings
   Exit
@@ -332,23 +340,26 @@ The final line is the shareable link:
 https://codeforces.com/group/<groupCode>/contest/<contestId>
 ```
 
-### 3. Check Upcoming Mashups (planned)
+### 3. Check Mashups
 
 ```
 1. Playwright: list the group's contests with their start times
-2. Keep only contests that have NOT started (live/finished are never touched)
-3. Fetch current participants and build `banned` ONCE for all of them
-4. Build `pool` ONCE
-5. For each upcoming mashup:
-     a. Read its current problem list
-     b. For each problem: if banned.has(key) → replace with pool[same rating].pop()
-     c. Show a diff (old → new) and confirm
-     d. Playwright: apply the replacements
-     e. Re-read and verify the final list
-6. Print a summary report
+2. Pick the top/latest contest (or the id/name from DAJYU_CHECK_CONTEST)
+3. Refuse to touch a contest that has already started
+4. Read that contest's registrants (or group members, if configured)
+5. Build `banned` ONCE for all of them; each entry keeps the problem's rating
+6. Download the problemset and build `pool` ONCE
+7. Read the contest's current problems and look up their ratings
+8. For each current problem: if banned.has(key) → plan pool[same rating].pop()
+9. If there are fewer problems than DAJYU_PROBLEM_COUNT, fill the missing slots
+   with distinct ratings from DAJYU_RATINGS
+10. Show the plan (KEEP / REPLACE / ADD) and confirm
+11. Playwright: delete the banned problems, add the replacements and fills
+12. Re-read the contest and verify the final list matches the plan
+13. Print the contest link
 ```
 
-Because participants are re-fetched on every Check, someone who joined the group yesterday is included in today's check automatically.
+Check is **idempotent**: running it again after it finished finds nothing left to replace. A contest with no registrants yet is still filled up to the intended problem count; there is simply nothing to ban yet.
 
 **Recommended:** run **Check** shortly before each mashup starts. That shrinks the window in which someone could solve a problem after the check.
 
@@ -364,7 +375,7 @@ The menu entry is a placeholder. For now, edit the `DAJYU_*` values in `.env` an
 
 ## The Algorithm
 
-This section describes the **fairness engine** kept for the Check flow and any future "fill the problems" feature. Create no longer runs it, because it creates an empty mashup.
+This section describes the **fairness engine** used by Check. Create does not run it, because it creates an empty mashup.
 
 ### Building `banned`
 
@@ -373,11 +384,13 @@ This section describes the **fairness engine** kept for the Check flow and any f
 import { problemKey } from './keys.js';
 
 export async function buildBanned(handles, cf) {
-  const banned = new Set();
+  const banned = new Map();                       // problemKey -> rating
   for (const handle of handles) {
     const subs = await cf.userStatus(handle);      // full history, 1 call
     for (const s of subs) {
-      if (s.verdict === 'OK') banned.add(problemKey(s.problem));
+      if (s.verdict === 'OK') {
+        banned.set(problemKey(s.problem), s.problem.rating ?? null);
+      }
     }
   }
   return banned;
@@ -411,31 +424,32 @@ export function buildPool(problems, banned, filters) {
 ### Selecting and replacing
 
 ```js
-// core/selector.js
-export function takeFromPool(pool, rating, used) {
-  const list = pool.get(rating) ?? [];
-  while (list.length) {
-    const p = list.pop();
-    const k = problemKey(p);
-    if (!used.has(k)) { used.add(k); return p; }
-  }
-  throw new PoolExhaustedError(rating);
-}
-
-export function selectNew(ratings, pool) {
-  const used = new Set();
-  return ratings.map(r => takeFromPool(pool, r, used));
-}
-
-export function repair(current, banned, pool) {
+// core/check.js
+export function planCheck({ current, banned, pool, desiredRatings, problemCount }) {
   const used = new Set(current.map(problemKey));
-  return current.map(p =>
-    banned.has(problemKey(p))
-      ? { old: p, new: takeFromPool(pool, p.rating, used) }
-      : { old: p, new: p }
+  const keep = [];
+  const replace = [];
+
+  for (const problem of current) {
+    if (!banned.has(problemKey(problem))) { keep.push(problem); continue; }
+    // Same rating as the problem being removed.
+    replace.push({ old: problem, new: takeFromPool(pool, problem.rating, used) });
+  }
+
+  // Fewer problems than intended: fill with ratings not yet present.
+  const present = new Set(
+    [...keep, ...replace.map((entry) => entry.new)].map((problem) => problem.rating),
   );
+  const fill = desiredRatings
+    .filter((rating) => !present.has(rating))
+    .slice(0, Math.max(0, problemCount - keep.length - replace.length))
+    .map((rating) => takeFromPool(pool, rating, used));
+
+  return { keep, replace, fill };
 }
 ```
+
+`takeFromPool()` throws `PoolExhaustedError(rating)` when a rating has no clean problem left, so the run stops before touching Codeforces instead of adding an unfair problem.
 
 ### Complexity
 
@@ -494,17 +508,20 @@ dajyu/
 │   ├── browser/
 │   │   ├── session.js           # Launch persistent context, login/account checks
 │   │   ├── group.js             # List contests, members, add + schedule a contest
+│   │   ├── contest.js           # Registrants, current problems, add/delete problems
 │   │   └── mashup.js            # Open creator, create mashup, read problem list
 │   ├── core/
 │   │   ├── keys.js              # problemKey(), problemCode()
-│   │   ├── banned.js            # buildBanned()
+│   │   ├── banned.js            # buildBanned() → Map<problemKey, rating>
 │   │   ├── pool.js              # buildPool(), filters, shuffle
 │   │   ├── selector.js          # selectNew(), repair(), takeFromPool()
+│   │   ├── check.js             # planCheck(), index assignment, start-time parsing
 │   │   ├── participants.js      # Resolve final handle list
 │   │   ├── schedule.js          # nextStartAt(), Codeforces date/time formatting
 │   │   └── title.js             # Title template + date formatting
 │   ├── workflows/
-│   │   └── create.js            # Create → add to group → schedule
+│   │   ├── create.js            # Create → add to group → schedule
+│   │   └── check.js             # Check → registrants → ban hash → replace/fill
 │   ├── ai/
 │   │   └── analyst.js           # Builds context + calls the LLM (read-only)
 │   └── tui/
@@ -514,6 +531,7 @@ dajyu/
 │   ├── env-defaults.test.js
 │   ├── group-match.test.js
 │   ├── create-core.test.js
+│   ├── check-core.test.js
 │   └── schedule.test.js
 ├── .env.example                 # Template for all defaults + AI keys
 ├── package.json
@@ -554,6 +572,23 @@ All calls go through one queue that enforces **≥ 2 s between requests**. On HT
 | `getGroupMembers(page, groupCode)` | `{ page, handles }` from the group's Members tab |
 | `addContestToGroup(page, groupCode, contestId)` | Adds a contest through the group's Add Contest form and verifies it is listed |
 | `scheduleGroupContest(page, groupCode, contestId, startAt)` | Opens the group's contest edit page, sets `startDay`/`startTime` in local time, saves, and re-reads them to verify |
+
+### `browser/contest.js`
+
+| Function | Purpose |
+|---|---|
+| `readContestRegistrants(page, groupCode, contestId)` | `{ page, registrants: [{ handle, rating }] }` from `/group/<code>/contestRegistrants/<id>` |
+| `readContestProblems(page, groupCode, contestId)` | `{ page, problems: [{ index, name, editHref, sourceContestId, sourceIndex }] }` |
+| `addProblemsToContest(page, groupCode, contestId, problems)` | Resolves each problem to an internal id (`problemQuery`), assigns free indices and appends them (`saveMashup`) |
+| `deleteContestProblems(page, groupCode, contestId, problems)` | Posts each problem's editor form with `action=delete` |
+
+### `core/check.js`
+
+| Function | Purpose |
+|---|---|
+| `planCheck({ current, banned, pool, desiredRatings, problemCount, fillMissing })` | Returns `{ keep, replace, fill, expected }`; replacements keep the old rating, fills use distinct ratings |
+| `assignIndices(used, count)` / `nextFreeIndex(used)` | Mirrors the mashup editor's A, B, … Z, AA index assignment |
+| `parseContestStart(value)` / `hasStarted(value)` | Parses `"Nov/30/2026 23:00UTC+5.5"` in local time |
 
 ### `browser/mashup.js`
 
@@ -661,17 +696,18 @@ To enable it, set `ai.enabled = true` and put the Groq API key in `.env` as `GRO
 | 23:00 has already passed | The start moves to the same time tomorrow. |
 | Create is run before 23:00 | The start is today at the configured time. |
 | Start-time save fails | The contest is already in the group; the link is still printed with a warning. |
-| Participant joined after the mashup was created | Included, because participants are re-fetched on every Check. |
+| Participant joined after the mashup was created | Included, because registrants are re-fetched on every Check. |
+| No registrants yet | Check notes it, then fills the contest to the intended problem count (nothing to ban). |
 | Participant solved a problem after the last Check | Caught on the next Check. |
 | Same problem in Div1 and Div2 | Treated as one problem (name key). |
 | Problem solved inside an old mashup/gym | Caught (name key). |
-| Mashup is live or finished | **Never modified.** |
+| Mashup is live or finished | **Never modified.** Check refuses to run. |
 | Duplicate problem across slots | Prevented with a `used` set. |
 | No unsolved problem left at a rating | Clear `PoolExhaustedError` naming the rating. Nothing is changed for that mashup. |
-| Handle doesn't exist / was renamed | Reported. The run aborts so the guarantee isn't silently weakened. |
+| Handle doesn't exist / was renamed | Reported and skipped. The rest of the ban hash is still built. |
 | API rate limit / 503 | Automatic backoff and retry. |
 | Wrong account logged in | Startup blocks until the correct account is logged in. |
-| Replacement fails mid-way on Codeforces | Read-back shows the actual state. Re-running Check is safe (idempotent). |
+| Replacement fails mid-way on Codeforces | Read-back reports the mismatch. Re-running Check is safe (idempotent). |
 
 **The guarantee:** at the moment a Check finishes, no problem in an upcoming mashup has an accepted submission from any current participant, as reported by the Codeforces API.
 

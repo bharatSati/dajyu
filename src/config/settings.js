@@ -7,7 +7,7 @@ import { CONFIG_PATH, DAJYU_DIR } from './paths.js';
 export const DEFAULT_CONFIG = {
   handle: '',
   groupCode: '',
-  participantSource: 'groupMembers',
+  participantSource: 'registrants',
   problemCount: 10,
   ratings: [800, 900, 1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700],
   shuffleRatings: true,
@@ -18,6 +18,10 @@ export const DEFAULT_CONFIG = {
   minContestId: 1000,
   extraHandles: [],
   ignoreHandles: [],
+  check: {
+    contest: '',
+    fillMissing: true,
+  },
   mashup: {
     titleTemplate: 'Practice Mashup #{n}',
     durationMinutes: 120,
@@ -111,6 +115,16 @@ export function applyEnvDefaults(config, env = process.env) {
     next.ignoreHandles = parseList(env.DAJYU_IGNORE_HANDLES).map(normalizeHandle);
   }
 
+  const checkContest = env.DAJYU_CHECK_CONTEST?.trim();
+  if (checkContest) {
+    next.check = { ...next.check, contest: checkContest };
+  }
+
+  const checkFillMissing = parseBoolean(env.DAJYU_CHECK_FILL_MISSING);
+  if (checkFillMissing !== undefined) {
+    next.check = { ...next.check, fillMissing: checkFillMissing };
+  }
+
   const titleTemplate = env.DAJYU_TITLE_TEMPLATE?.trim();
   if (titleTemplate) next.mashup = { ...next.mashup, titleTemplate };
 
@@ -196,6 +210,14 @@ export function validateConfig(config) {
 
   if (!['groupMembers', 'registrants'].includes(config.participantSource)) {
     errors.push('participantSource must be "groupMembers" or "registrants"');
+  }
+
+  if (typeof config.check?.contest !== 'string') {
+    errors.push('check.contest must be a string (empty means the latest contest)');
+  }
+
+  if (typeof config.check?.fillMissing !== 'boolean') {
+    errors.push('check.fillMissing must be true or false');
   }
 
   if (config.handle !== undefined && typeof config.handle !== 'string') {

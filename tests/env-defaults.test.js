@@ -19,6 +19,8 @@ test('.env values override the JSON config', () => {
     DAJYU_MIN_CONTEST_ID: '800',
     DAJYU_EXTRA_HANDLES: 'a, @b',
     DAJYU_IGNORE_HANDLES: 'c',
+    DAJYU_CHECK_CONTEST: '  Chole_Bhature (2) ',
+    DAJYU_CHECK_FILL_MISSING: 'false',
     DAJYU_TITLE_TEMPLATE: 'Chole_Bhature ({n}) - {date}',
     DAJYU_DURATION_MINUTES: '90',
     DAJYU_START_TIME: '22:30',
@@ -38,6 +40,8 @@ test('.env values override the JSON config', () => {
   assert.equal(config.minContestId, 800);
   assert.deepEqual(config.extraHandles, ['a', 'b']);
   assert.deepEqual(config.ignoreHandles, ['c']);
+  assert.equal(config.check.contest, 'Chole_Bhature (2)');
+  assert.equal(config.check.fillMissing, false);
   assert.equal(config.mashup.titleTemplate, 'Chole_Bhature ({n}) - {date}');
   assert.equal(config.mashup.durationMinutes, 90);
   assert.equal(config.mashup.startTime, '22:30');
@@ -64,6 +68,8 @@ test('empty .env values keep the built-in defaults', () => {
     DAJYU_DURATION_MINUTES: '',
     DAJYU_START_TIME: '',
     DAJYU_MIN_CONTEST_ID: '',
+    DAJYU_CHECK_CONTEST: '',
+    DAJYU_CHECK_FILL_MISSING: '',
   });
 
   assert.equal(config.handle, DEFAULT_CONFIG.handle);
@@ -74,6 +80,19 @@ test('empty .env values keep the built-in defaults', () => {
   assert.equal(config.mashup.startTime, DEFAULT_CONFIG.mashup.startTime);
   assert.equal(config.shuffleRatings, DEFAULT_CONFIG.shuffleRatings);
   assert.equal(config.minContestId, DEFAULT_CONFIG.minContestId);
+  assert.equal(config.participantSource, 'registrants');
+  assert.equal(config.check.contest, '');
+  assert.equal(config.check.fillMissing, true);
+});
+
+test('an empty DAJYU_CHECK_CONTEST falls back to config.json', () => {
+  const base = baseConfig();
+  base.check = { contest: '737232', fillMissing: false };
+
+  const config = applyEnvDefaults(base, { DAJYU_CHECK_CONTEST: '   ' });
+
+  assert.equal(config.check.contest, '737232');
+  assert.equal(config.check.fillMissing, false);
 });
 
 test('invalid env ratings are reported by validation', () => {

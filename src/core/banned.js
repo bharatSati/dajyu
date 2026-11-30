@@ -1,14 +1,17 @@
 import { problemKey } from './keys.js';
 
 /**
- * Build the set of problems already solved by any participant.
+ * Build the ban hash: every problem solved by any participant.
  *
- * One `user.status` call per handle. Unknown/renamed handles are reported and
- * skipped; any other API failure aborts the run so the fairness guarantee is
- * never silently weakened.
+ * One `user.status` call per handle. The returned `Map` is keyed by
+ * `problemKey()` and stores the problem's rating, so a banned problem can be
+ * replaced by another problem of the same difficulty later.
+ *
+ * Unknown/renamed handles are reported and skipped; any other API failure
+ * aborts the run so the fairness guarantee is never silently weakened.
  */
 export async function buildBanned(handles, cf, { onProgress, onInvalidHandle } = {}) {
-  const banned = new Set();
+  const banned = new Map();
   let index = 0;
 
   for (const handle of handles) {
@@ -27,8 +30,15 @@ export async function buildBanned(handles, cf, { onProgress, onInvalidHandle } =
     }
 
     for (const submission of submissions) {
-      if (submission.verdict === 'OK' && submission.problem) {
-        banned.add(problemKey(submission.problem));
+      if (submission.verdict !== 'OK' || !submission.problem) continue;
+
+      const key = problemKey(submission.problem);
+      if (!key) continue;
+
+      const rating = submission.problem.rating ?? null;
+      // A problem solved in several copies keeps the first known rating.
+      if (!banned.has(key) || (banned.get(key) === null && rating !== null)) {
+        banned.set(key, rating);
       }
     }
   }
