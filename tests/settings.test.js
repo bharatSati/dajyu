@@ -24,6 +24,17 @@ test('participantSource is restricted to known values', () => {
   assert.match(validateConfig(config).join('\n'), /participantSource/);
 });
 
+test('mashup.startTime must be a valid 24-hour time', () => {
+  const config = structuredClone(DEFAULT_CONFIG);
+  config.mashup.startTime = '11 pm';
+  assert.match(validateConfig(config).join('\n'), /startTime must be HH:MM/);
+});
+
+test('shuffleRatings must be a boolean', () => {
+  const config = { ...structuredClone(DEFAULT_CONFIG), shuffleRatings: 'yes' };
+  assert.match(validateConfig(config).join('\n'), /shuffleRatings must be true or false/);
+});
+
 test('AI uses groq with gemini fallback', () => {
   const config = structuredClone(DEFAULT_CONFIG);
   config.ai.enabled = true;

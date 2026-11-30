@@ -2,7 +2,7 @@
 
 > **Dajyu** is a Codeforces mashup bot: a lightweight, terminal-based CF Mashup Manager.
 
-A lightweight, terminal-based tool that **creates and maintains fair Codeforces mashup contests**. It guarantees that no current participant has solved any selected problem before the contest.
+A lightweight, terminal-based tool that **creates, schedules and maintains Codeforces mashup contests**. Create builds an empty mashup, adds it to the configured group and schedules it at 23:00 local time (or the next day if 23:00 has passed). The fairness engine that checks every participant's solves is kept for the Check flow.
 
 Built with **Node.js**, **Playwright** (authenticated browser automation) and the **Codeforces API**. There is no database and no contest history: Codeforces is the single source of truth.
 
@@ -41,11 +41,10 @@ Running mashups for a group by hand looks like this:
 
 1. Create a mashup on Codeforces.
 2. Add it to the group.
-3. Look at who is in the group.
-4. For every problem, manually check whether anyone has already solved it.
-5. Swap out the bad problems and repeat.
+3. Set its start time.
+4. Later, keep the problem set fair: check who has solved what and swap problems.
 
-Steps 3–5 are slow and error-prone, and they have to be redone whenever someone new joins. Dajyu automates all of it.
+Dajyu automates creation, adding and scheduling now. The problem-fairness engine (`banned`, `pool`, `selector`) is kept in `core/` for the planned Check flow.
 
 ---
 
@@ -54,20 +53,20 @@ Steps 3–5 are slow and error-prone, and they have to be redone whenever someon
 | Feature | Description |
 |---|---|
 | **Session check** | On startup, verifies you are logged in to the correct Codeforces account and can manage the configured group. |
-| **Create mashup** | Picks random problems matching your ratings and tags, using only problems that **no participant has solved**. Creates the mashup, adds it to the group, and returns the link. |
-| **Check mashups** | Discovers upcoming mashups in the group, re-fetches the *current* participant list, replaces any problem someone has solved with an unsolved problem of the **same rating**, and verifies the result. |
-| **AI analysis** *(optional)* | Ask questions about a mashup's difficulty curve, duration, balance and more. Advisory only: it never changes contests. |
-| **Settings** | Handle, group, problem count, per-slot ratings, tags and exclusions, saved locally. |
+| **Create mashup** | Creates an **empty** mashup (no problems yet), adds it to the group, schedules it at 23:00 local time (today or tomorrow if 23:00 has passed), and returns the group link to share. No `user.status` calls are made. |
+| **Check mashups** | *(planned)* Discovers upcoming mashups in the group, re-fetches the *current* participant list, replaces any problem someone has solved with an unsolved problem of the **same rating**, and verifies the result. The fairness modules are already implemented in `core/`. |
+| **AI analysis** *(optional)* | *(planned)* Ask questions about a mashup's difficulty curve, duration, balance and more. Advisory only: it never changes contests. |
+| **Settings** | Handle, group, problem count, per-slot ratings, tags and exclusions. Currently edited in `.env` (the interactive Settings menu is still on the roadmap). |
 
 ---
 
 ## How It Works (The Core Idea)
 
-The naive approach picks a random problem, checks whether anyone has solved it, and retries on failure. That costs extra API calls for every rejected candidate.
+Create is intentionally cheap. It reads the group contest list (to compute `{n}`), creates an **empty** mashup, adds it to the group, and sets its start time. It does **not** download the problemset or scan anybody's submissions.
 
-Dajyu turns the problem around:
+The fairness engine — used by the planned Check flow and any future "fill the problems" feature — works differently:
 
-> **Fetch everything every participant has solved once, put it into a hash set (`banned`), and only ever pick from problems not in that set.**
+> **Fetch everything once, put it into a hash set (`banned`), and only ever pick from problems not in that set.**
 
 ```
 participants ──► user.status (1 call each) ──► banned = Set<problemKey>
@@ -79,14 +78,9 @@ After that:
 - Checking a problem is `banned.has(key)`, which is **O(1)**.
 - A replacement is `pool[rating].pop()`, which is **O(1)** and **guaranteed clean**, so there is no re-checking and no retry loop.
 
-The `banned` set is **rebuilt from scratch on every Create or Check**, so:
+The `banned` set is rebuilt from scratch on every fairness run, so people who joined the group since last time are included automatically and newly solved problems are caught. It lives only in memory and is discarded when the run ends.
 
-- people who joined the group since last time are included automatically, and
-- problems solved since last time are caught.
-
-The set lives only in memory and is discarded when the run ends.
-
-**Total API cost per run:** `P + 1` calls (P = number of participants), no matter how many problems or replacements there are.
+**API cost for a fairness run:** `P + 1` calls (P = number of participants), no matter how many problems or replacements there are. **Create currently costs 0 API calls.**
 
 ---
 
@@ -99,7 +93,7 @@ The set lives only in memory and is discarded when the run ends.
 | Terminal UI | [`@inquirer/prompts`](https://www.npmjs.com/package/@inquirer/prompts) for menus, `chalk` for colour, `ora` for spinners, `cli-table3` for tables |
 | Browser automation | [`playwright`](https://playwright.dev/) (system Chrome with persistent context; bundled Chromium fallback) |
 | Data source | Codeforces public API (`https://codeforces.com/api/`) |
-| Config storage | A single JSON file in the user's home directory |
+| Config storage | `.env` for defaults, with `~/.dajyu/config.json` as a fallback |
 | Secrets | `.env` file (loaded with `dotenv`) |
 | AI (optional) | Groq (`groq-sdk`) with automatic Gemini fallback (`@google/genai`) |
 | Tests | `node:test` (built-in) |
@@ -123,7 +117,7 @@ git clone <your-repo-url> dajyu
 cd dajyu
 npm install
 npx playwright install chromium   # only needed if Google Chrome is not installed
-cp .env.example .env              # then fill in optional AI keys
+cp .env.example .env              # then set your handle, group and mashup defaults
 ```
 
 Run it:
@@ -153,11 +147,7 @@ dajyu
 
 ## Configuration
 
-Settings are stored at:
-
-```
-~/.dajyu/config.json
-```
+Dajyu reads its defaults from `.env` first. Anything missing there falls back to `~/.dajyu/config.json`, then to the built-in defaults in `src/config/settings.js`. **Environment values always win**, so `.env` is the file to edit day to day.
 
 The Playwright browser profile (your logged-in session) is stored at:
 
@@ -167,7 +157,7 @@ The Playwright browser profile (your logged-in session) is stored at:
 
 ### Environment file (`.env`)
 
-Secrets are **not** stored in `config.json`. They live in a `.env` file in the project root, which is loaded at startup with `dotenv` and is git-ignored:
+`.env` is loaded at startup with `dotenv` and is git-ignored:
 
 ```bash
 cp .env.example .env
@@ -175,32 +165,69 @@ cp .env.example .env
 
 ```dotenv
 # .env
+DAJYU_HANDLE=bharatSati
+DAJYU_GROUP=chole_bhature
+
+DAJYU_PARTICIPANT_SOURCE=groupMembers
+DAJYU_RATINGS=800,900,1000,1100,1200,1300,1400,1500,1600,1700
+DAJYU_PROBLEM_COUNT=10
+DAJYU_SHUFFLE_RATINGS=true
+DAJYU_INCLUDE_TAGS=
+DAJYU_EXCLUDE_TAGS=*special,interactive
+DAJYU_MIN_CONTEST_ID=1000
+DAJYU_EXTRA_HANDLES=
+DAJYU_IGNORE_HANDLES=
+
+DAJYU_TITLE_TEMPLATE="Chole_Bhature ({n}) - {date}"
+DAJYU_DURATION_MINUTES=120
+DAJYU_START_TIME=23:00
+
+DAJYU_AI_ENABLED=false
+DAJYU_AI_MODEL=openai/gpt-oss-120b
+DAJYU_AI_FALLBACK_MODEL=gemini-3.8-flash
+
 GROQ_API_KEY=gsk_...
 GEMINI_API_KEY=AIza...
 ```
 
-Groq is tried first; if it is unavailable, rate-limited, or returns an error, the request is retried with Gemini. Only the variables named by `ai.apiKeyEnv` and `ai.fallbackApiKeyEnv` are read. All non-secret settings (handle, group, ratings, …) stay in `config.json` below.
+| Variable | Default | Description |
+|---|---|---|
+| `DAJYU_HANDLE` | *(required)* | Codeforces handle that must be logged in. If the browser is logged in as someone else, Dajyu warns and waits for you to switch. |
+| `DAJYU_GROUP` | *(required)* | Group **name** or URL code. Names are resolved to the real code (e.g. `3VfsRQbsMi`) on startup. |
+| `DAJYU_PARTICIPANT_SOURCE` | `groupMembers` | `groupMembers` or `registrants`. Used by the fairness/Check flow. |
+| `DAJYU_RATINGS` | `800,900,1000,1100,1200,1300,1400,1500,1600,1700` | Problem-selection defaults: one target rating per slot, comma separated. Not used by Create (which adds no problems). |
+| `DAJYU_PROBLEM_COUNT` | `10` | Number of problems for problem selection. Must equal the number of ratings; leave empty to follow `DAJYU_RATINGS`. |
+| `DAJYU_SHUFFLE_RATINGS` | `true` | Shuffle the slot order on every problem-selection run (random difficulty curve). Set `false` to keep the exact `DAJYU_RATINGS` order. |
+| `DAJYU_INCLUDE_TAGS` | *(empty)* | If set, a problem must have at least one of these tags. |
+| `DAJYU_EXCLUDE_TAGS` | `*special,interactive` | A problem with any of these tags is never picked. |
+| `DAJYU_MIN_CONTEST_ID` | `1000` | Skip problems older than this contest id. |
+| `DAJYU_EXTRA_HANDLES` | *(empty)* | Extra handles included by the fairness/Check flow. |
+| `DAJYU_IGNORE_HANDLES` | *(empty)* | Handles removed from the fairness/Check participant list. |
+| `DAJYU_TITLE_TEMPLATE` | `Mashup ({n}) - {date}` | New mashup title. Placeholders: `{n}`, `{date}` (scheduled start date), `{group}`, `{handle}`. |
+| `DAJYU_DURATION_MINUTES` | `120` | Mashup duration in minutes. |
+| `DAJYU_START_TIME` | `23:00` | Local 24-hour start time. If it has passed today, the mashup is scheduled for tomorrow. |
+| `DAJYU_AI_ENABLED` | `false` | Enables the optional AI analysis menu. |
+| `DAJYU_AI_PROVIDER` / `DAJYU_AI_FALLBACK_PROVIDER` | `groq` / `gemini` | AI provider order. Groq is tried first, Gemini is the fallback. |
+| `DAJYU_AI_MODEL` / `DAJYU_AI_FALLBACK_MODEL` | `openai/gpt-oss-120b` / `gemini-3.8-flash` | Model names. |
+| `GROQ_API_KEY` / `GEMINI_API_KEY` | *(empty)* | Optional AI secrets. Only needed when `DAJYU_AI_ENABLED=true`. |
 
-### Example `config.json`
+### Fallback `config.json`
+
+`~/.dajyu/config.json` still exists for values that are not set in `.env` and for the Settings menu. A typical file:
 
 ```json
 {
   "handle": "your_handle",
   "groupCode": "AbCdEf1234",
   "participantSource": "groupMembers",
-  "problemCount": 5,
-  "ratings": [1200, 1400, 1600, 1800, 2000],
-  "tags": {
-    "include": [],
-    "exclude": ["*special", "interactive"]
-  },
+  "problemCount": 10,
+  "ratings": [800, 900, 1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700],
+  "shuffleRatings": true,
+  "tags": { "include": [], "exclude": ["*special", "interactive"] },
   "minContestId": 1000,
   "extraHandles": [],
-  "ignoreHandles": ["your_handle"],
-  "mashup": {
-    "titleTemplate": "Practice Mashup #{n}",
-    "durationMinutes": 120
-  },
+  "ignoreHandles": [],
+  "mashup": { "titleTemplate": "Practice Mashup #{n}", "durationMinutes": 120, "startTime": "23:00" },
   "ai": {
     "enabled": false,
     "provider": "groq",
@@ -215,23 +242,25 @@ Groq is tried first; if it is unavailable, rate-limited, or returns an error, th
 
 ### Field reference
 
-| Field | Type | Description |
-|---|---|---|
-| `handle` | string | Your Codeforces handle. Used to verify the browser session. |
-| `groupCode` | string | The group's code from its URL: `codeforces.com/group/<groupCode>`. A group **name** (e.g. `chole_bhature`) is also accepted and resolved to the real code on startup. |
-| `participantSource` | `"groupMembers"` \| `"registrants"` | Who counts as a participant. `groupMembers` (default) scrapes the group's member list, which naturally covers people who join late. |
-| `problemCount` | number | Number of problems per mashup. Must equal `ratings.length`. |
-| `ratings` | number[] | Target rating per slot, in order (slot A, B, C…). Ratings are multiples of 100. |
-| `tags.include` | string[] | If non-empty, a problem must have **at least one** of these tags. |
-| `tags.exclude` | string[] | A problem with **any** of these tags is never picked. `*special` is recommended. |
-| `minContestId` | number | Skip very old problems (contest ID below this). Optional. |
-| `extraHandles` | string[] | Handles to treat as participants even if they are not group members (e.g. guests). |
-| `ignoreHandles` | string[] | Handles whose solves are **not** counted (typically yourself, the setter). |
-| `mashup.titleTemplate` | string | Title for new mashups; `{n}` is replaced with the next number found in the group. |
-| `mashup.durationMinutes` | number | Mashup duration. |
-| `ai.*` | object | Optional AI analysis settings. Groq is the primary provider and Gemini is used automatically if a Groq request fails. API keys are read from the named environment variables and are never stored in the file. |
+| `.env` | `config.json` | Type | Description |
+|---|---|---|---|
+| `DAJYU_HANDLE` | `handle` | string | Your Codeforces handle. Used to verify the browser session and as the `{handle}` title placeholder. |
+| `DAJYU_GROUP` | `groupCode` | string | The group's code from its URL: `codeforces.com/group/<groupCode>`. A group **name** (e.g. `chole_bhature`) is also accepted and resolved to the real code on startup. |
+| `DAJYU_PARTICIPANT_SOURCE` | `participantSource` | `"groupMembers"` \| `"registrants"` | Who counts as a participant during the fairness/Check flow. |
+| `DAJYU_PROBLEM_COUNT` | `problemCount` | number | Number of problems for problem selection. Must equal `ratings.length`. Create does not add problems. |
+| `DAJYU_RATINGS` | `ratings` | number[] | Target rating per slot, in order (slot A, B, C…). Ratings are multiples of 100. |
+| `DAJYU_SHUFFLE_RATINGS` | `shuffleRatings` | boolean | Randomise the slot/difficulty order on every problem-selection run. |
+| `DAJYU_INCLUDE_TAGS` | `tags.include` | string[] | If non-empty, a problem must have **at least one** of these tags. |
+| `DAJYU_EXCLUDE_TAGS` | `tags.exclude` | string[] | A problem with **any** of these tags is never picked. `*special` is recommended. |
+| `DAJYU_MIN_CONTEST_ID` | `minContestId` | number | Skip very old problems (contest ID below this). Optional. |
+| `DAJYU_EXTRA_HANDLES` | `extraHandles` | string[] | Extra handles included by the fairness/Check flow (e.g. guests). |
+| `DAJYU_IGNORE_HANDLES` | `ignoreHandles` | string[] | Handles whose solves are **not** counted during Check. |
+| `DAJYU_TITLE_TEMPLATE` | `mashup.titleTemplate` | string | Title for new mashups. `{n}` is the next number, `{date}` is the scheduled start date, plus `{group}` and `{handle}`. |
+| `DAJYU_DURATION_MINUTES` | `mashup.durationMinutes` | number | Mashup duration in minutes. |
+| `DAJYU_START_TIME` | `mashup.startTime` | string | Local 24-hour start time (`HH:MM`). Today if still ahead, otherwise tomorrow. |
+| `DAJYU_AI_*` | `ai.*` | object | Optional AI analysis settings. Groq is primary and Gemini is the automatic fallback. |
 
-All settings can be edited from the **Settings** menu inside the tool.
+All settings can also be edited in `.env` (recommended) or `~/.dajyu/config.json`. The interactive **Settings** menu is still on the roadmap.
 
 ---
 
@@ -254,10 +283,10 @@ $ dajyu
 
 ### First run
 
-1. If `handle` or `groupCode` is empty, Dajyu asks for them and saves them to `~/.dajyu/config.json`.
+1. Dajyu loads `.env` and `~/.dajyu/config.json`. If `DAJYU_HANDLE` or `DAJYU_GROUP` is missing everywhere, it asks for them and saves them to `~/.dajyu/config.json`.
 2. The tool opens a Google Chrome window with a persistent profile.
 3. If you are not logged in, log in to Codeforces in that window and press **Enter** in the terminal. Keep the browser window open.
-4. If the wrong account is logged in, log out, log in with the configured handle, and press **Enter**.
+4. If the logged-in handle does not match `DAJYU_HANDLE`, Dajyu prints a warning and waits. Switch accounts in the browser, then press **Enter**.
 5. The session is saved. Later runs reuse it with no login needed.
 
 ---
@@ -267,10 +296,10 @@ $ dajyu
 ### 1. Startup / Session Check
 
 ```
-load config ─► launch persistent browser ─► open codeforces.com
+load .env (wins) ─► merge config.json ─► launch persistent browser ─► open codeforces.com
    ─► read logged-in handle from header
         ├─ none      → prompt "Please log in, then press Enter"
-        ├─ mismatch  → prompt "Logged in as X, expected Y. Switch accounts."
+        ├─ mismatch  → warn "Logged in as X, expected Y", wait for Enter
         └─ match     → open /group/<code>/contests
                          ├─ manager controls visible → OK
                          ├─ group not found → search your profile's Groups tab
@@ -282,18 +311,28 @@ load config ─► launch persistent browser ─► open codeforces.com
 ### 2. Create Mashup
 
 ```
-1. Fetch current participants (group members + extraHandles − ignoreHandles)
-2. Build `banned` set   (1 user.status call per participant)
-3. Build `pool`         (1 problemset.problems call, filtered)
-4. For each slot i: pick = pool[ratings[i]].pop()  (skip if key already used)
-5. Show the proposed list → user confirms (or re-rolls)
-6. Playwright: create mashup, add problems in order, set title + duration
-7. Playwright: add mashup to the group
-8. Re-read the mashup's problem list from Codeforces and verify it matches
-9. Print the contest link
+1. Read the group's existing contests (for {n})
+2. Compute the title from DAJYU_TITLE_TEMPLATE
+3. Compute the start: DAJYU_START_TIME today, or tomorrow if that time passed
+4. Show title / duration / start / group and confirm
+5. Playwright: Gym → Mashups → "Create Mashup Contest"
+6. Create the mashup with an empty problem list
+7. Add it to the group
+8. Set the start time on the group's contest edit page
+9. Print the group contest link
 ```
 
-### 3. Check Upcoming Mashups
+The mashup is deliberately **empty**: Codeforces lets you create it first and add problems later from the contest editor. That keeps Create fast and avoids the `user.status` / problemset work.
+
+`{date}` in the title uses the **scheduled** start date, so an after-23:00 run gets tomorrow's date. If Codeforces does not show the "Create Mashup Contest" button, the account is not yet eligible to create mashups (usually three rated contests are required); Dajyu reports this instead of failing on a missing selector.
+
+The final line is the shareable link:
+
+```
+https://codeforces.com/group/<groupCode>/contest/<contestId>
+```
+
+### 3. Check Upcoming Mashups (planned)
 
 ```
 1. Playwright: list the group's contests with their start times
@@ -313,17 +352,19 @@ Because participants are re-fetched on every Check, someone who joined the group
 
 **Recommended:** run **Check** shortly before each mashup starts. That shrinks the window in which someone could solve a problem after the check.
 
-### 4. Analyse (AI, optional)
+### 4. Analyse (AI, optional — planned)
 
 Select a mashup and ask questions in a chat loop. The model receives only structured data computed by the tool (ratings, tags, solve counts, duration). It **cannot** trigger any action.
 
-### 5. Settings
+### 5. Settings (planned)
 
-Interactive editor for every field in `config.json`, with validation (e.g. `ratings.length === problemCount`, ratings between 800 and 3500 in steps of 100).
+The menu entry is a placeholder. For now, edit the `DAJYU_*` values in `.env` and restart Dajyu. Validation (e.g. `ratings.length === problemCount`, ratings between 800 and 3500 in steps of 100) runs at startup and prints the exact problem.
 
 ---
 
 ## The Algorithm
+
+This section describes the **fairness engine** kept for the Check flow and any future "fill the problems" feature. Create no longer runs it, because it creates an empty mashup.
 
 ### Building `banned`
 
@@ -447,40 +488,39 @@ dajyu/
 │   ├── index.js                 # Entry point: startup checks + main menu loop
 │   ├── config/
 │   │   ├── paths.js             # ~/.dajyu paths
-│   │   └── settings.js          # load / validate / save config.json
+│   │   └── settings.js          # load / validate / save + .env overrides
 │   ├── api/
 │   │   └── codeforces.js        # Rate-limited CF API client
 │   ├── browser/
 │   │   ├── session.js           # Launch persistent context, login/account checks
-│   │   ├── group.js             # List group contests, scrape members, add contest to group
-│   │   └── mashup.js            # Create mashup, read/edit problem list
+│   │   ├── group.js             # List contests, members, add + schedule a contest
+│   │   └── mashup.js            # Open creator, create mashup, read problem list
 │   ├── core/
-│   │   ├── keys.js              # problemKey()
+│   │   ├── keys.js              # problemKey(), problemCode()
 │   │   ├── banned.js            # buildBanned()
 │   │   ├── pool.js              # buildPool(), filters, shuffle
 │   │   ├── selector.js          # selectNew(), repair(), takeFromPool()
-│   │   └── participants.js      # Resolve final handle list
+│   │   ├── participants.js      # Resolve final handle list
+│   │   ├── schedule.js          # nextStartAt(), Codeforces date/time formatting
+│   │   └── title.js             # Title template + date formatting
 │   ├── workflows/
-│   │   ├── create.js            # Create Mashup flow
-│   │   ├── check.js             # Check Upcoming Mashups flow
-│   │   └── analyse.js           # AI analysis flow
+│   │   └── create.js            # Create → add to group → schedule
 │   ├── ai/
 │   │   └── analyst.js           # Builds context + calls the LLM (read-only)
 │   └── tui/
-│       ├── menu.js              # Main menu
-│       ├── settingsMenu.js      # Settings editor
-│       └── render.js            # Tables, diffs, spinners, colours
+│       └── render.js            # Spinners, colours, status helpers
 ├── tests/
-│   ├── keys.test.js
-│   ├── pool.test.js
-│   ├── selector.test.js
-│   └── fixtures/                # Sample API responses
-├── .env.example                 # Template for local secrets (AI keys)
+│   ├── settings.test.js
+│   ├── env-defaults.test.js
+│   ├── group-match.test.js
+│   ├── create-core.test.js
+│   └── schedule.test.js
+├── .env.example                 # Template for all defaults + AI keys
 ├── package.json
 └── README.md
 ```
 
-**Layering rule:** `core/` is pure and has no network or browser access, which makes it easy to unit-test. `api/` and `browser/` do I/O. `workflows/` connect the two, and `tui/` only renders and collects input.
+**Layering rule:** `core/` is pure and has no network or browser access, which makes it easy to unit-test. `api/` and `browser/` do I/O. `workflows/` connect the two, and `tui/` only renders status output.
 
 ---
 
@@ -510,25 +550,43 @@ All calls go through one queue that enforces **≥ 2 s between requests**. On HT
 
 | Function | Purpose |
 |---|---|
-| `listGroupContests(page, groupCode)` | `[{ id, title, startTime, phase }]` |
-| `getGroupMembers(page, groupCode)` | All member handles (handles pagination) |
-| `addContestToGroup(page, groupCode, contestId)` | Adds a mashup to the group |
+| `listGroupContests(page, groupCode)` | `{ page, contests: [{ contestId, title, startTime, length, preparedBy, editHref }] }` |
+| `getGroupMembers(page, groupCode)` | `{ page, handles }` from the group's Members tab |
+| `addContestToGroup(page, groupCode, contestId)` | Adds a contest through the group's Add Contest form and verifies it is listed |
+| `scheduleGroupContest(page, groupCode, contestId, startAt)` | Opens the group's contest edit page, sets `startDay`/`startTime` in local time, saves, and re-reads them to verify |
 
 ### `browser/mashup.js`
 
 | Function | Purpose |
 |---|---|
-| `createMashup(page, { title, durationMinutes, problems })` | Creates the mashup, returns its contest ID |
-| `readMashupProblems(page, contestId)` | Current problem list, in order |
-| `replaceProblems(page, contestId, replacements)` | Applies old → new swaps, keeping slot order |
+| `openMashupCreator(page)` | Gym → Mashups → "Create Mashup Contest"; throws `MashupEligibilityError` when the account is not eligible |
+| `queryMashupProblems(page, problems)` | Resolves problem codes to the editor's internal ids (no save) |
+| `createMashup(page, { title, durationMinutes, problems = [] })` | Creates the mashup through the page's own `/data/mashup` endpoint; `problems` may be empty, returns `{ contestId, problemsJson }` |
+| `readMashupProblems(page, contestId)` | Re-reads the created contest's problem list for verification |
+
+### `core/schedule.js`
+
+`nextStartAt(now, '23:00')` returns the next local occurrence of the configured
+start time (today if still ahead, otherwise tomorrow). `formatStartDay()` and
+`formatStartTime()` produce the exact values the Codeforces edit form expects
+(`Nov/30/2026` and `23:00`).
+
+### `core/title.js`
+
+`formatTitle(template, { n, date, group, handle })` expands `{n}`, `{date}`,
+`{group}` and `{handle}`. `formatDate()` produces Codeforces-style dates such as
+`11 Sept 2026`.
 
 ### `core/participants.js`
 
+The module merges and normalises handle lists for the fairness/Check flow:
+
 ```
-final = (groupMembers or registrants) ∪ extraHandles − ignoreHandles
+Check: final = (groupMembers or registrants) ∪ extraHandles − ignoreHandles
 ```
 
-Handles are lower-cased and de-duplicated. Unknown or renamed handles are reported and skipped. A handle that cannot be fetched **aborts the run** rather than silently weakening the guarantee.
+Create does not use this module any more, because it no longer scans solves or
+adds problems. Handles are lower-cased and de-duplicated. Unknown or renamed handles are reported and skipped. A handle that cannot be fetched **aborts the run** rather than silently weakening the guarantee.
 
 ---
 
@@ -559,7 +617,7 @@ Mashups in a private group are generally **not visible** through public API meth
 - Waits for the "security verification" interstitial to clear before reading the page. If it does not clear, complete it in the browser window.
 - Runs **headed** by default, so you can see what's happening and log in when needed. Headless mode can be enabled once the session is stable.
 - Selectors are kept in one place per module so Codeforces UI changes are easy to fix.
-- Every write action (create, add to group, replace) is followed by a **read-back verification**. If what's on Codeforces doesn't match what was intended, the tool reports the mismatch and stops.
+- Every write action (create, add to group, schedule) is followed by a **read-back verification**. If what's on Codeforces doesn't match what was intended, the tool reports the mismatch and stops.
 - Write actions always show a **confirmation prompt** first.
 
 ---
@@ -600,6 +658,9 @@ To enable it, set `ai.enabled = true` and put the Groq API key in `.env` as `GRO
 
 | Situation | Behaviour |
 |---|---|
+| 23:00 has already passed | The start moves to the same time tomorrow. |
+| Create is run before 23:00 | The start is today at the configured time. |
+| Start-time save fails | The contest is already in the group; the link is still printed with a warning. |
 | Participant joined after the mashup was created | Included, because participants are re-fetched on every Check. |
 | Participant solved a problem after the last Check | Caught on the next Check. |
 | Same problem in Div1 and Div2 | Treated as one problem (name key). |
@@ -623,6 +684,8 @@ To enable it, set `ai.enabled = true` and put the Groq API key in `.env` as `GRO
 - **Name collisions.** Rarely, unrelated problems share a name and both get banned. This is safe, just slightly conservative.
 - **Seen but not submitted.** The tool cannot know whether someone *read* a problem or its editorial without submitting.
 - **UI changes.** Playwright selectors may need updates if Codeforces changes its pages.
+- **Mashup eligibility.** Codeforces only lets accounts with enough rated participation create mashups; Dajyu can detect this, but cannot bypass it.
+- **Time zone.** Start times are local to the machine running Dajyu; Codeforces converts them using the browser's timezone offset.
 - **Rate limits** make very large groups (100+) slow to check, at roughly 2 s per participant.
 
 ---
@@ -633,7 +696,9 @@ To enable it, set `ai.enabled = true` and put the Groq API key in `.env` as `GRO
 npm test
 ```
 
-- `core/` modules are pure and tested against fixtures in `tests/fixtures/`. No network is needed.
+- `core/` modules are pure and tested without network access.
+- `.env` overrides are tested against a fake environment object.
+- The mashup save payload is tested with a fake page, including the empty-problem create used by Create.
 - Key test cases:
   - `problemKey` normalises whitespace, case and Unicode.
   - Div1/Div2 duplicates collapse to one pool entry.
@@ -641,6 +706,9 @@ npm test
   - No duplicates across slots.
   - `PoolExhaustedError` is thrown when a rating runs out.
   - Tag include/exclude filters.
+  - `.env` values override the JSON config; empty values keep defaults.
+  - `nextStartAt()` uses today before 23:00 and tomorrow at/after 23:00.
+  - `formatStartDay()` / `formatStartTime()` match the Codeforces edit form.
 - Browser modules are tested manually against a **throwaway test group**. Don't point development runs at your real group.
 
 ---
@@ -649,8 +717,11 @@ npm test
 
 | Problem | Fix |
 |---|---|
-| "No manager access to group" | Make sure your account is a manager of the group and `groupCode` is correct. |
-| "Could not find a group named or coded …" | A group's **name** is not its URL **code**. Open the group on Codeforces and copy the code from `codeforces.com/group/<code>/…` into `groupCode`. If the group is private, this account must be a member. |
+| "No manager access to group" | Make sure your account is a manager of the group and `DAJYU_GROUP` / `groupCode` is correct. |
+| "Could not find a group named or coded …" | A group's **name** is not its URL **code**. Open the group on Codeforces and copy the code from `codeforces.com/group/<code>/…`, or set `DAJYU_GROUP` to the name shown on the group page. If the group is private, this account must be a member. |
+| "This account cannot create mashups" | Codeforces only shows **Create Mashup Contest** to accounts with enough rated participation (usually three rated contests). Log in with an eligible account and set `DAJYU_HANDLE` to it. |
+| "Logged in as X, expected Y" | The `.env` handle and the browser session disagree. Either change `DAJYU_HANDLE` or switch accounts in the browser, then press Enter. |
+| A `.env` change is ignored | Environment values win over `~/.dajyu/config.json`. Check the variable name (`DAJYU_...`) and that `.env` is in the project root. |
 | Stuck on "Performing security verification" | Complete the check in the browser window. Make sure Google Chrome is installed (Dajyu uses it instead of bundled Chromium), keep the browser headed, and avoid VPN/datacenter IPs. If it keeps looping, close Dajyu and delete `~/.dajyu/browser-profile/`, then log in again. |
 | Login keeps being requested | Delete `~/.dajyu/browser-profile/` and log in again. |
 | "Call limit exceeded" repeatedly | Another tool is using the API from your IP. Wait a minute and retry. |

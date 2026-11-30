@@ -4,9 +4,10 @@ import 'dotenv/config';
 import { input, select } from '@inquirer/prompts';
 import chalk from 'chalk';
 
-import { loadConfig, normalizeGroupCode, normalizeHandle, saveConfig } from './config/settings.js';
+import { loadConfig, normalizeGroupCode, normalizeHandle, saveConfig, validateConfig } from './config/settings.js';
 import { ensureCorrectAccount, ensureGroupAccess, openSession } from './browser/session.js';
 import { createSpinner, fail, info, success, warn } from './tui/render.js';
+import { runCreate } from './workflows/create.js';
 
 let activeContext = null;
 let shuttingDown = false;
@@ -130,8 +131,17 @@ async function main() {
   config.groupCode = normalizeGroupCode(config.groupCode);
   await ensureIdentity(config);
 
-  const { context } = await startup(config);
-  activeContext = context;
+  const errors = validateConfig(config);
+  if (errors.length > 0) {
+    fail('Invalid configuration:');
+    for (const error of errors) console.log(chalk.dim(`    - ${error}`));
+    info('Edit the values in .env (or ~/.dajyu/config.json) and run again.');
+    process.exit(1);
+  }
+
+  const session = await startup(config);
+  activeContext = session.context;
+  let activePage = session.page;
 
   try {
     for (;;) {
@@ -143,9 +153,21 @@ async function main() {
       if (action === 'exit') break;
 
       switch (action) {
-        case 'create':
-          notImplemented('Create mashup');
+        case 'create': {
+          try {
+            const result = await runCreate({
+              page: activePage,
+              config,
+              handle: config.handle,
+            });
+            if (result?.page) activePage = result.page;
+          } catch (error) {
+            if (error.name === 'ExitPromptError' || error.name === 'SessionError') throw error;
+            fail(error.message);
+            console.log();
+          }
           break;
+        }
         case 'check':
           notImplemented('Check upcoming mashups');
           break;
@@ -158,7 +180,7 @@ async function main() {
       }
     }
   } finally {
-    await context.close();
+    await session.context.close();
     activeContext = null;
   }
 
