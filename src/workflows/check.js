@@ -1,4 +1,3 @@
-import { input, select } from '@inquirer/prompts';
 import chalk from 'chalk';
 
 import { cf } from '../api/codeforces.js';
@@ -22,7 +21,19 @@ import {
 import { problemKey } from '../core/keys.js';
 import { mergeParticipants } from '../core/participants.js';
 import { buildPool, shuffle } from '../core/pool.js';
-import { createSpinner, info, success, warn } from '../tui/render.js';
+import { askSelect } from '../tui/prompts.js';
+import {
+  createSpinner,
+  kv,
+  showKeyValue,
+  showNotice,
+  showPlan,
+  showSection,
+  showStats,
+  showSuccessPanel,
+  warn,
+} from '../tui/render.js';
+import { style, symbols } from '../tui/theme.js';
 
 function pickContest(contests, selector) {
   const query = String(selector ?? '').trim();
@@ -118,43 +129,6 @@ async function withRatings(page, current, problemset, banned, onResolve) {
   return { page, problems: resolved };
 }
 
-function printPlan({ contest, plan, currentCount, targetCount, participants, bannedCount }) {
-  console.log();
-  info(`Contest:      ${chalk.bold(cleanContestTitle(contest.title))} (${contest.contestId})`);
-  info(`Starts:       ${contest.startTime}`);
-  info(`Participants: ${participants}`);
-  info(`Ban hash:     ${bannedCount} solved problem(s)`);
-  info(`Problems:     ${currentCount} now, target ${targetCount}`);
-  console.log();
-
-  for (const problem of plan.keep) {
-    console.log(
-      `  ${chalk.dim('KEEP   ')} ${chalk.bold(problem.index.padEnd(2))} ${problem.name} ${chalk.dim(`[${problem.rating}]`)}`,
-    );
-  }
-
-  for (const entry of plan.replace) {
-    console.log(
-      `  ${chalk.yellow('REPLACE')} ${chalk.bold(entry.old.index.padEnd(2))} ${entry.old.name} ${chalk.dim(`[${entry.old.rating}]`)}`,
-    );
-    console.log(
-      `          ${chalk.green('->')} ${entry.new.name} ${chalk.dim(`[${entry.new.rating}]`)}`,
-    );
-  }
-
-  for (const problem of plan.fill) {
-    console.log(
-      `  ${chalk.green('ADD    ')} ${chalk.bold('- ')}  ${problem.name} ${chalk.dim(`[${problem.rating}]`)}`,
-    );
-  }
-
-  console.log();
-
-  if (plan.replace.length === 0 && plan.fill.length === 0) {
-    success('This mashup is already fair and complete — nothing to change.');
-  }
-}
-
 /**
  * Full Check workflow.
  *
@@ -186,15 +160,60 @@ async function checkFlow({ page, config, spinner }) {
   }
   spinner.succeed(`Group has ${listing.contests.length} contest(s)`);
 
-  let selector = config.check.contest;
-  if (!selector) {
-    selector = await input({
-      message: `Contest id or name (Enter = latest "${cleanContestTitle(listing.contests[0].title)}"):`,
-      default: '',
-    });
+  const now = new Date();
+  const upcoming = listing.contests
+    .filter((contest) => {
+      const start = parseContestStart(contest.startTime);
+      return start !== null && start > now;
+    })
+    // Newest first, regardless of how the group page orders its rows.
+    .sort((a, b) => parseContestStart(b.startTime) - parseContestStart(a.startTime));
+
+  const configured = String(config.check.contest ?? '').trim();
+  let preferred = null;
+
+  if (configured) {
+    try {
+      const candidate = pickContest(listing.contests, configured);
+      preferred = upcoming.find((entry) => entry.contestId === candidate.contestId) ?? null;
+      if (!preferred) {
+        warn(
+          `Configured contest "${cleanContestTitle(candidate.title)}" (${candidate.contestId}) is not upcoming — ` +
+            'pick one below.',
+        );
+      }
+    } catch (error) {
+      warn(
+        `Configured contest "${configured}" could not be used (${String(error.message).split('\n')[0]}) — ` +
+          'pick one below.',
+      );
+    }
   }
 
-  const contest = pickContest(listing.contests, selector);
+  if (upcoming.length === 0) {
+    throw new Error(
+      `No upcoming contests in "${config.groupCode}" — every contest has already started. ` +
+        'Create a new mashup first, then run Check.',
+    );
+  }
+
+  // Always show the upcoming contests, newest first. The latest is selected by
+  // default, so a single Enter checks the newest mashup.
+  showSection('Select contest', `${upcoming.length} upcoming`);
+  const picked = await askSelect({
+    message: 'Which contest do you want to check?',
+    choices: upcoming.map((entry) => ({
+      name: `${style.accent(symbols.dot)}  ${chalk.bold(cleanContestTitle(entry.title))}  ${style.muted(
+        `(${entry.contestId})`,
+      )}`,
+      short: cleanContestTitle(entry.title),
+      value: entry.contestId,
+      description: `Starts ${entry.startTime}`,
+    })),
+    default: (preferred ?? upcoming[0]).contestId,
+  });
+  const contest = upcoming.find((entry) => entry.contestId === picked);
+
   const title = cleanContestTitle(contest.title);
 
   if (!parseContestStart(contest.startTime)) {
@@ -206,12 +225,19 @@ async function checkFlow({ page, config, spinner }) {
 
   if (hasStarted(contest.startTime)) {
     throw new Error(
-      `"${title}" already started (${contest.startTime}). Dajyu never modifies a live or finished contest.`,
+      `"${title}" already started (${contest.startTime}). Dajyu never modifies a live or finished contest.` +
+        (configured
+          ? `\nDAJYU_CHECK_CONTEST is set to "${configured}". Clear it to pick from the upcoming contests instead.`
+          : ''),
     );
   }
 
-  console.log();
-  info(`Checking: ${chalk.bold(title)} (${contest.contestId})`);
+  showSection('Check', 'fairness audit');
+  showKeyValue([
+    ['Contest', chalk.bold(title)],
+    ['ID', chalk.bold(contest.contestId)],
+    ['Starts', contest.startTime],
+  ]);
 
   // 1. Participants come from the contest's registrants by default. The
   // creator is always added because a manager does not appear in that list.
@@ -248,7 +274,7 @@ async function checkFlow({ page, config, spinner }) {
   });
   spinner.succeed(`${bannedCount(banned)} solved problem(s) in the ban hash`);
   if (invalidHandles.length > 0) {
-    warn(`Skipped unknown handle(s): ${invalidHandles.join(', ')}`);
+    spinner.warn(`Skipped unknown handle(s): ${invalidHandles.join(', ')}`);
   }
 
   // 3. The problemset is the clean pool every replacement comes from.
@@ -291,27 +317,52 @@ async function checkFlow({ page, config, spinner }) {
   });
   spinner.succeed('Plan ready');
 
-  printPlan({
-    contest,
-    plan,
-    currentCount: current.length,
-    targetCount: config.problemCount,
-    participants: participants.length,
-    bannedCount: bannedCount(banned),
-  });
+  const changes = plan.replace.length + plan.fill.length;
+  const complete = current.length >= config.problemCount;
 
-  if (plan.replace.length === 0 && plan.fill.length === 0) {
+  showSection('Summary', `${participants.length} participant(s)`);
+  showStats([
+    { label: 'Participants', value: participants.length, tone: 'accent' },
+    { label: 'Ban hash', value: bannedCount(banned), tone: 'warning' },
+    {
+      label: 'Problems',
+      value: `${current.length} / ${config.problemCount}`,
+      tone: complete ? 'success' : 'warning',
+    },
+  ]);
+
+  showSection('Plan', changes === 0 ? 'nothing to change' : `${changes} change(s)`);
+  showPlan(plan);
+
+  if (changes === 0) {
+    console.log();
+    showSuccessPanel({
+      heading: 'This mashup is already fair and complete',
+      detail: [style.muted('Every slot is clean. Nothing was changed.')],
+    });
     return { page, contestId: contest.contestId, title, changed: false };
   }
 
-  const action = await select({
+  console.log();
+  const action = await askSelect({
     message: 'Apply these changes?',
     choices: [
-      { name: 'Apply', value: 'apply' },
-      { name: 'Cancel', value: 'cancel' },
+      {
+        name: `${style.success(symbols.check)}  Apply changes`,
+        value: 'apply',
+        description: 'Delete banned problems, then add replacements and fills',
+      },
+      {
+        name: `${style.muted(symbols.cross)}  Cancel`,
+        value: 'cancel',
+        description: 'Leave the contest untouched',
+      },
     ],
   });
-  if (action === 'cancel') return null;
+  if (action === 'cancel') {
+    showNotice('Cancelled', 'Nothing was changed.');
+    return null;
+  }
 
   // 6. Remove banned problems first so their letters become free again.
   if (plan.replace.length > 0) {
@@ -358,10 +409,22 @@ async function checkFlow({ page, config, spinner }) {
   spinner.succeed(`Verified ${verified.problems.length} problem(s)`);
 
   const url = `https://codeforces.com/group/${config.groupCode}/contest/${contest.contestId}`;
+
   console.log();
-  success(`"${title}" is fair and ready`);
-  info(url);
-  console.log();
+  showSuccessPanel({
+    heading: `"${title}" is fair and ready`,
+    detail: kv([
+      ['Contest', chalk.bold(contest.contestId)],
+      ['Problems', `${verified.problems.length} ${style.muted('verified')}`],
+      [
+        'Changes',
+        `${style.warning(String(plan.replace.length))} replaced   ${style.accent(
+          String(plan.fill.length),
+        )} added`,
+      ],
+    ]),
+    url,
+  });
 
   return { page, contestId: contest.contestId, title, changed: true, url };
 }

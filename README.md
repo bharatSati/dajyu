@@ -92,7 +92,7 @@ The ban hash is rebuilt from scratch on every Check, from the contest's **curren
 |---|---|
 | Runtime | Node.js ≥ 22 (built-in `fetch`) |
 | Language | JavaScript (ES modules) |
-| Terminal UI | [`@inquirer/prompts`](https://www.npmjs.com/package/@inquirer/prompts) for menus, `chalk` for colour, `ora` for spinners, `cli-table3` for tables |
+| Terminal UI | [`@inquirer/prompts`](https://www.npmjs.com/package/@inquirer/prompts) for menus, `chalk` for colour, `ora` for spinners, and a small aligned renderer for the plan |
 | Browser automation | [`playwright`](https://playwright.dev/) (system Chrome with persistent context; bundled Chromium fallback) |
 | Data source | Codeforces public API (`https://codeforces.com/api/`) |
 | Config storage | `.env` for defaults, with `~/.dajyu/config.json` as a fallback |
@@ -199,7 +199,7 @@ GEMINI_API_KEY=AIza...
 | `DAJYU_HANDLE` | *(required)* | Codeforces handle that must be logged in. If the browser is logged in as someone else, Dajyu warns and waits for you to switch. It is also always included in Check's ban hash, because the contest creator usually does not appear in the registrants list. |
 | `DAJYU_GROUP` | *(required)* | Group **name** or URL code. Names are resolved to the real code (e.g. `3VfsRQbsMi`) on startup. |
 | `DAJYU_PARTICIPANT_SOURCE` | `registrants` | `registrants` (the contest's own registrants) or `groupMembers`. The creator (`DAJYU_HANDLE`) is always added on top. Used by Check. |
-| `DAJYU_CHECK_CONTEST` | *(empty)* | Contest to check. Accepts a contest id or part of a title. Empty falls back to `check.contest`; when that is empty too, Check uses the latest/top contest in the group. |
+| `DAJYU_CHECK_CONTEST` | *(empty)* | Contest to check. Accepts a contest id or part of a title. Check always shows a picker with every **upcoming** contest, newest first, with the latest selected by default. A configured contest is pre-selected only if it is still upcoming; a started or unknown value is ignored with a warning. |
 | `DAJYU_CHECK_FILL_MISSING` | `true` | Add problems until the mashup reaches `DAJYU_PROBLEM_COUNT`. |
 | `DAJYU_RATINGS` | `800,900,1000,1100,1200,1300,1400,1500,1600,1700` | Problem-selection defaults: one target rating per slot, comma separated. Not used by Create (which adds no problems). |
 | `DAJYU_PROBLEM_COUNT` | `10` | Number of problems for problem selection. Must equal the number of ratings; leave empty to follow `DAJYU_RATINGS`. |
@@ -254,7 +254,7 @@ GEMINI_API_KEY=AIza...
 | `DAJYU_HANDLE` | `handle` | string | Your Codeforces handle. Used to verify the browser session and as the `{handle}` title placeholder. |
 | `DAJYU_GROUP` | `groupCode` | string | The group's code from its URL: `codeforces.com/group/<groupCode>`. A group **name** (e.g. `chole_bhature`) is also accepted and resolved to the real code on startup. |
 | `DAJYU_PARTICIPANT_SOURCE` | `participantSource` | `"registrants"` \| `"groupMembers"` | Who counts as a participant during Check. Defaults to the contest's registrants. The creator (`handle`) is always included on top. |
-| `DAJYU_CHECK_CONTEST` | `check.contest` | string | Contest to check. Empty = the latest/top group contest; accepts a contest id or part of a title. |
+| `DAJYU_CHECK_CONTEST` | `check.contest` | string | Preferred contest. Check always lists the upcoming group contests (latest first, latest selected by default); a configured id/title is pre-selected only if it is still upcoming. |
 | `DAJYU_CHECK_FILL_MISSING` | `check.fillMissing` | boolean | Fill the contest up to `problemCount` when it has fewer problems. |
 | `DAJYU_PROBLEM_COUNT` | `problemCount` | number | Number of problems for problem selection. Must equal `ratings.length`. Create does not add problems. |
 | `DAJYU_RATINGS` | `ratings` | number[] | Target rating per slot, in order (slot A, B, C…). Ratings are multiples of 100. |
@@ -345,7 +345,9 @@ https://codeforces.com/group/<groupCode>/contest/<contestId>
 
 ```
 1. Playwright: list the group's contests with their start times
-2. Pick the top/latest contest (or the id/name from DAJYU_CHECK_CONTEST)
+2. Always show the upcoming contests (newest first) and let you pick one; the
+   latest is selected by default. A configured DAJYU_CHECK_CONTEST only changes
+   which upcoming contest starts highlighted
 3. Refuse to touch a contest that has already started
 4. Read that contest's registrants (or group members, if configured)
 5. Always add the contest creator (the logged-in `DAJYU_HANDLE`), because a
@@ -560,7 +562,9 @@ dajyu/
 │   ├── ai/
 │   │   └── analyst.js           # Builds context + calls the LLM (read-only)
 │   └── tui/
-│       └── render.js            # Spinners, colours, status helpers
+│       ├── theme.js             # Palette, gradient wordmark, prompt theme
+│       ├── prompts.js           # Inquirer prompt wrappers with the theme applied
+│       └── render.js            # Banner, panels, stat cards, plan table, spinners
 ├── tests/
 │   ├── settings.test.js
 │   ├── env-defaults.test.js
@@ -573,7 +577,7 @@ dajyu/
 └── README.md
 ```
 
-**Layering rule:** `core/` is pure and has no network or browser access, which makes it easy to unit-test. `api/` and `browser/` do I/O. `workflows/` connect the two, and `tui/` only renders status output.
+**Layering rule:** `core/` is pure and has no network or browser access, which makes it easy to unit-test. `api/` and `browser/` do I/O. `workflows/` connect the two, and `tui/` owns both rendering and prompt styling.
 
 ---
 
