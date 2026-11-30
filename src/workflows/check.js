@@ -21,7 +21,7 @@ import {
 import { problemKey } from '../core/keys.js';
 import { mergeParticipants } from '../core/participants.js';
 import { buildPool, shuffle } from '../core/pool.js';
-import { askSelect } from '../tui/prompts.js';
+import { askSelect, BACK, backChoice, isBackError } from '../tui/prompts.js';
 import {
   createSpinner,
   kv,
@@ -200,18 +200,34 @@ async function checkFlow({ page, config, spinner }) {
   // Always show the upcoming contests, newest first. The latest is selected by
   // default, so a single Enter checks the newest mashup.
   showSection('Select contest', `${upcoming.length} upcoming`);
-  const picked = await askSelect({
-    message: 'Which contest do you want to check?',
-    choices: upcoming.map((entry) => ({
-      name: `${style.accent(symbols.dot)}  ${chalk.bold(cleanContestTitle(entry.title))}  ${style.muted(
-        `(${entry.contestId})`,
-      )}`,
-      short: cleanContestTitle(entry.title),
-      value: entry.contestId,
-      description: `Starts ${entry.startTime}`,
-    })),
-    default: (preferred ?? upcoming[0]).contestId,
-  });
+  let picked;
+  try {
+    picked = await askSelect({
+      message: 'Which contest do you want to check?',
+      choices: [
+        ...upcoming.map((entry) => ({
+          name: `${style.accent(symbols.dot)}  ${chalk.bold(cleanContestTitle(entry.title))}  ${style.muted(
+            `(${entry.contestId})`,
+          )}`,
+          short: cleanContestTitle(entry.title),
+          value: entry.contestId,
+          description: `Starts ${entry.startTime}`,
+        })),
+        backChoice('Back to main menu', 'Return without checking a contest'),
+      ],
+      default: (preferred ?? upcoming[0]).contestId,
+    });
+  } catch (error) {
+    if (!isBackError(error)) throw error;
+    showNotice('Back', 'No contest was checked.');
+    return null;
+  }
+
+  if (picked === BACK) {
+    showNotice('Back', 'No contest was checked.');
+    return null;
+  }
+
   const contest = upcoming.find((entry) => entry.contestId === picked);
 
   const title = cleanContestTitle(contest.title);
@@ -344,23 +360,27 @@ async function checkFlow({ page, config, spinner }) {
   }
 
   console.log();
-  const action = await askSelect({
-    message: 'Apply these changes?',
-    choices: [
-      {
-        name: `${style.success(symbols.check)}  Apply changes`,
-        value: 'apply',
-        description: 'Delete banned problems, then add replacements and fills',
-      },
-      {
-        name: `${style.muted(symbols.cross)}  Cancel`,
-        value: 'cancel',
-        description: 'Leave the contest untouched',
-      },
-    ],
-  });
-  if (action === 'cancel') {
-    showNotice('Cancelled', 'Nothing was changed.');
+  let action;
+  try {
+    action = await askSelect({
+      message: 'Apply these changes?',
+      choices: [
+        {
+          name: `${style.success(symbols.check)}  Apply changes`,
+          value: 'apply',
+          description: 'Delete banned problems, then add replacements and fills',
+        },
+        backChoice('Back without applying', 'Leave the contest untouched'),
+      ],
+    });
+  } catch (error) {
+    if (!isBackError(error)) throw error;
+    showNotice('Back', 'Nothing was changed.');
+    return null;
+  }
+
+  if (action === BACK) {
+    showNotice('Back', 'Nothing was changed.');
     return null;
   }
 

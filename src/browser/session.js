@@ -321,6 +321,27 @@ async function readGroupList(page) {
   return groups;
 }
 
+/**
+ * Read every group listed for a handle on Codeforces' `/groups/with/<handle>`
+ * page. This includes private groups the account belongs to.
+ */
+export async function listAccountGroups(page, handle) {
+  const owner = String(handle ?? '').trim() || (await getLoggedInHandle(page));
+  if (!owner) throw new SessionError('Could not read the logged-in Codeforces handle.');
+
+  const navigation = await gotoCodeforces(
+    page,
+    `${BASE_URL}/groups/with/${encodeURIComponent(owner)}`,
+  );
+  page = navigation.page;
+
+  const groups = await readGroupList(page);
+  const unique = [...new Map(groups.map((group) => [group.code.toLowerCase(), group])).values()];
+  unique.sort((a, b) => a.name.localeCompare(b.name));
+
+  return { page, handle: owner, groups: unique };
+}
+
 /** Match a configured value against a group list by code first, then by name. */
 export function findGroupMatch(groups, input) {
   const code = String(input ?? '').trim().toLowerCase();

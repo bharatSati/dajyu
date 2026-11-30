@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { DEFAULT_CONFIG, normalizeGroupCode, normalizeHandle, validateConfig } from '../src/config/settings.js';
+import {
+  DEFAULT_CONFIG,
+  identityChanged,
+  normalizeGroupCode,
+  normalizeHandle,
+  validateConfig,
+} from '../src/config/settings.js';
 
 test('default config is valid', () => {
   assert.deepEqual(validateConfig(structuredClone(DEFAULT_CONFIG)), []);
@@ -57,4 +63,14 @@ test('handles and group codes are normalised', () => {
   assert.equal(normalizeHandle('https://codeforces.com/profile/Benq'), 'Benq');
   assert.equal(normalizeGroupCode('https://codeforces.com/group/AbCdEf1234/'), 'AbCdEf1234');
   assert.equal(normalizeGroupCode(' AbCdEf1234 '), 'AbCdEf1234');
+});
+
+test('identity changes only when the account or group really differs', () => {
+  const verified = { handle: 'bharatSati', groupCode: '3VfsRQbsMi' };
+
+  assert.equal(identityChanged({ ...verified }, verified), false);
+  assert.equal(identityChanged({ handle: 'BHARATSATI', groupCode: '3VfsRQbsMi' }, verified), false);
+  assert.equal(identityChanged({ handle: 'someoneElse', groupCode: '3VfsRQbsMi' }, verified), true);
+  assert.equal(identityChanged({ handle: 'bharatSati', groupCode: 'OtherGroup' }, verified), true);
+  assert.equal(identityChanged(verified, null), false);
 });

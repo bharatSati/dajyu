@@ -4,7 +4,7 @@ import { addContestToGroup, listGroupContests, scheduleGroupContest } from '../b
 import { createMashup, openMashupCreator } from '../browser/mashup.js';
 import { formatStartDay, formatStartTime, nextStartAt } from '../core/schedule.js';
 import { formatTitle } from '../core/title.js';
-import { askSelect } from '../tui/prompts.js';
+import { askSelect, BACK, backChoice, isBackError } from '../tui/prompts.js';
 import {
   createSpinner,
   kv,
@@ -13,7 +13,7 @@ import {
   showSection,
   showSuccessPanel,
 } from '../tui/render.js';
-import { style, symbols } from '../tui/theme.js';
+import { style } from '../tui/theme.js';
 
 /**
  * Full Create Mashup workflow.
@@ -67,23 +67,27 @@ async function createMashupFlow({ page, config, handle, spinner }) {
   ]);
   console.log();
 
-  const action = await askSelect({
-    message: 'Create this mashup, add it to the group and schedule it?',
-    choices: [
-      {
-        name: `${style.accent('✦')}  Create and schedule`,
-        value: 'create',
-        description: 'Creates an empty mashup, then adds and schedules it',
-      },
-      {
-        name: `${style.muted(symbols.cross)}  Cancel`,
-        value: 'cancel',
-        description: 'Change nothing',
-      },
-    ],
-  });
-  if (action === 'cancel') {
-    showNotice('Cancelled', 'Nothing was created.');
+  let action;
+  try {
+    action = await askSelect({
+      message: 'Create this mashup, add it to the group and schedule it?',
+      choices: [
+        {
+          name: `${style.accent('✦')}  Create and schedule`,
+          value: 'create',
+          description: 'Creates an empty mashup, then adds and schedules it',
+        },
+        backChoice('Back to main menu', 'Nothing will be created'),
+      ],
+    });
+  } catch (error) {
+    if (!isBackError(error)) throw error;
+    showNotice('Back', 'Nothing was created.');
+    return null;
+  }
+
+  if (action === BACK) {
+    showNotice('Back', 'Nothing was created.');
     return null;
   }
 

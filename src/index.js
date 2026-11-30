@@ -4,6 +4,7 @@ import 'dotenv/config';
 import chalk from 'chalk';
 
 import {
+  identityChanged,
   loadConfig,
   normalizeGroupCode,
   normalizeHandle,
@@ -11,14 +12,13 @@ import {
   validateConfig,
 } from './config/settings.js';
 import { ensureCorrectAccount, ensureGroupAccess, openSession } from './browser/session.js';
-import { askInput, askSelect } from './tui/prompts.js';
+import { askInput, askSelect, isBackError } from './tui/prompts.js';
 import {
   createSpinner,
   info,
   showBanner,
   showContext,
   showErrorPanel,
-  showKeyValue,
   showNotice,
   showSection,
   success,
@@ -27,6 +27,7 @@ import {
 import { style } from './tui/theme.js';
 import { runCheck } from './workflows/check.js';
 import { runCreate } from './workflows/create.js';
+import { runSettings } from './workflows/settings.js';
 
 let activeContext = null;
 let shuttingDown = false;
@@ -45,33 +46,46 @@ async function shutdown(code) {
 process.on('SIGINT', () => void shutdown(130));
 process.on('SIGTERM', () => void shutdown(143));
 
-const MENU_CHOICES = [
-  {
-    name: `${style.brand('+')}  Create a mashup`,
-    value: 'create',
-    description: 'Build an empty mashup, add it to the group and schedule it',
-  },
-  {
-    name: `${style.brand('✓')}  Check a mashup`,
-    value: 'check',
-    description: 'Ban solved problems and refill every slot fairly',
-  },
-  {
-    name: `${style.muted('◇')}  Analyse a mashup (AI)`,
-    value: 'analyse',
-    description: 'Difficulty and tag review — coming soon',
-  },
-  {
-    name: `${style.muted('◇')}  Settings`,
-    value: 'settings',
-    description: 'Defaults live in .env and ~/.dajyu/config.json',
-  },
-  {
-    name: `${style.faint('✕')}  Exit`,
-    value: 'exit',
-    description: 'Close the browser and quit',
-  },
-];
+function menuChoices(restartRequired) {
+  const choices = [
+    {
+      name: `${style.brand('+')}  Create a mashup`,
+      value: 'create',
+      description: 'Build an empty mashup, add it to the group and schedule it',
+    },
+    {
+      name: `${style.brand('✓')}  Check a mashup`,
+      value: 'check',
+      description: 'Ban solved problems and refill every slot fairly',
+    },
+    {
+      name: `${style.muted('◇')}  Analyse a mashup (AI)`,
+      value: 'analyse',
+      description: 'Difficulty and tag review — coming soon',
+    },
+    {
+      name: `${style.muted('◇')}  Settings`,
+      value: 'settings',
+      description: 'Edit the defaults written to .env',
+    },
+    {
+      name: restartRequired ? `${style.brand('✕')}  Exit and restart` : `${style.faint('✕')}  Exit`,
+      value: 'exit',
+      description: restartRequired
+        ? 'Quit now and run Dajyu again to verify the new account and group'
+        : 'Close the browser and quit',
+    },
+  ];
+
+  if (restartRequired) {
+    for (const choice of choices.slice(0, 2)) {
+      choice.disabled = 'restart required';
+      choice.description = 'Exit and run Dajyu again to use the new account or group';
+    }
+  }
+
+  return choices;
+}
 
 /** Ask for handle/groupCode on first run and persist them. */
 async function ensureIdentity(config) {
@@ -85,6 +99,7 @@ async function ensureIdentity(config) {
     config.handle = normalizeHandle(
       await askInput({
         message: 'Your Codeforces handle:',
+        allowBack: false,
         validate: (value) => (value.trim() ? true : 'Handle is required'),
       }),
     );
@@ -95,6 +110,7 @@ async function ensureIdentity(config) {
     config.groupCode = normalizeGroupCode(
       await askInput({
         message: 'Group code (or group URL):',
+        allowBack: false,
         validate: (value) => (value.trim() ? true : 'Group code is required'),
       }),
     );
@@ -180,6 +196,11 @@ async function main() {
   activeContext = session.context;
   let activePage = session.page;
 
+  // The browser session is verified once at startup. Any later account/group
+  // change needs a restart because the page and permissions are already bound.
+  const verifiedIdentity = { handle: config.handle, groupCode: config.groupCode };
+  let restartNoticeShown = false;
+
   showContext({
     handle: config.handle,
     groupName: session.group?.name,
@@ -189,11 +210,23 @@ async function main() {
 
   try {
     for (;;) {
-      showSection('Main menu', 'choose an action');
+      const restartRequired = identityChanged(config, verifiedIdentity);
+
+      showSection('Main menu', restartRequired ? 'restart required' : 'choose an action');
       const action = await askSelect({
         message: 'What do you want to do?',
-        choices: MENU_CHOICES,
+        choices: menuChoices(restartRequired),
+        default: restartRequired ? 'settings' : 'create',
+        allowBack: false,
       });
+
+      if ((action === 'create' || action === 'check') && restartRequired) {
+        showNotice(
+          'Restart required',
+          'Exit and run Dajyu again so the new account and group can be verified.',
+        );
+        continue;
+      }
 
       if (action === 'exit') break;
 
@@ -207,6 +240,7 @@ async function main() {
             });
             if (result?.page) activePage = result.page;
           } catch (error) {
+            if (isBackError(error)) break;
             if (error.name === 'ExitPromptError' || error.name === 'SessionError') throw error;
             showErrorPanel('Create did not finish', String(error.message).split('\n'));
           }
@@ -220,6 +254,7 @@ async function main() {
             });
             if (result?.page) activePage = result.page;
           } catch (error) {
+            if (isBackError(error)) break;
             if (error.name === 'ExitPromptError' || error.name === 'SessionError') throw error;
             showErrorPanel('Check did not finish', String(error.message).split('\n'));
           }
@@ -230,16 +265,32 @@ async function main() {
             'Check already builds the fair problem set. AI difficulty and tag review will be added here.',
           );
           break;
-        case 'settings':
-          showSection('Settings', 'file-based configuration');
-          showKeyValue([
-            ['Defaults', '.env in the project root'],
-            ['Saved', '~/.dajyu/config.json'],
-          ]);
-          console.log();
-          info('.env wins over config.json. Empty values fall back to defaults.');
-          info('Restart Dajyu after editing either file.');
+        case 'settings': {
+          try {
+            const result = await runSettings({
+              config,
+              verifiedIdentity,
+              page: activePage,
+            });
+            if (result?.page) activePage = result.page;
+            if (result?.restartRequired) {
+              if (!restartNoticeShown) {
+                restartNoticeShown = true;
+                showNotice(
+                  'Restart required',
+                  'Account or group changed. Exit and run Dajyu again to verify the new session; Create and Check stay locked until then.',
+                );
+              }
+            } else {
+              restartNoticeShown = false;
+            }
+          } catch (error) {
+            if (isBackError(error)) break;
+            if (error.name === 'ExitPromptError' || error.name === 'SessionError') throw error;
+            showErrorPanel('Settings did not finish', String(error.message).split('\n'));
+          }
           break;
+        }
       }
     }
   } finally {

@@ -38,6 +38,10 @@ export const DEFAULT_CONFIG = {
   },
 };
 
+export const MIN_RATING = 800;
+export const MAX_RATING = 3500;
+export const RATING_STEP = 100;
+
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -168,6 +172,22 @@ export function normalizeGroupCode(value) {
   return (match ? match[1] : trimmed).replace(/\/+$/, '');
 }
 
+/**
+ * Whether the account or group differs from the identity a browser session was
+ * verified with. Handles are compared case-insensitively; group codes are not.
+ */
+export function identityChanged(config, verified) {
+  if (!config || !verified) return false;
+
+  const handle = (value) => String(value ?? '').trim().toLowerCase();
+  const group = (value) => String(value ?? '').trim();
+
+  return (
+    handle(config.handle) !== handle(verified.handle) ||
+    group(config.groupCode) !== group(verified.groupCode)
+  );
+}
+
 function mergeDefaults(defaults, value) {
   if (!isPlainObject(defaults) || !isPlainObject(value)) {
     return value === undefined ? defaults : value;
@@ -194,8 +214,15 @@ export function validateConfig(config) {
       errors.push('problemCount must equal ratings.length');
     }
     for (const rating of config.ratings) {
-      if (!Number.isInteger(rating) || rating < 800 || rating > 3500 || rating % 100 !== 0) {
-        errors.push(`invalid rating ${rating}: must be a multiple of 100 between 800 and 3500`);
+      if (
+        !Number.isInteger(rating) ||
+        rating < MIN_RATING ||
+        rating > MAX_RATING ||
+        rating % RATING_STEP !== 0
+      ) {
+        errors.push(
+          `invalid rating ${rating}: must be a multiple of ${RATING_STEP} between ${MIN_RATING} and ${MAX_RATING}`,
+        );
       }
     }
   }

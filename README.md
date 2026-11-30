@@ -56,7 +56,7 @@ Dajyu automates creation, adding, scheduling and the fairness check. Create make
 | **Create mashup** | Creates an **empty** mashup (no problems yet), adds it to the group, schedules it at 23:00 local time (today or tomorrow if 23:00 has passed), and returns the group link to share. No `user.status` calls are made. |
 | **Check mashups** | Reads the latest (or chosen) mashup's **registrants plus the contest creator**, builds the ban hash from their accepted submissions (keeping each problem's rating), replaces every problem someone solved with an unsolved problem of the **same rating**, fills missing slots up to `DAJYU_PROBLEM_COUNT`, then verifies the result. |
 | **AI analysis** *(optional)* | *(planned)* Ask questions about a mashup's difficulty curve, duration, balance and more. Advisory only: it never changes contests. |
-| **Settings** | Handle, group, problem count, per-slot ratings, tags and exclusions. Currently edited in `.env` (the interactive Settings menu is still on the roadmap). |
+| **Settings** | Interactive editor for the defaults in `.env`: handle, group, participant source, preferred contest, problem slots, tags, handle filters, mashup title/duration/start time and AI models. Group can be picked from the account's own Codeforces groups. Changes are written without touching comments or secrets. Most apply immediately; handle/group changes lock Create and Check until Dajyu is restarted. |
 
 ---
 
@@ -150,6 +150,8 @@ dajyu
 ## Configuration
 
 Dajyu reads its defaults from `.env` first. Anything missing there falls back to `~/.dajyu/config.json`, then to the built-in defaults in `src/config/settings.js`. **Environment values always win**, so `.env` is the file to edit day to day.
+
+The **Settings** menu edits those `.env` values for you. It updates only the keys you change, keeps existing comments and unrelated variables (including API keys), and applies most new defaults to the running session immediately. The **Group** field lists every group on the logged-in account (including private groups) so you can pick one instead of typing its code. Handle and group changes are the exception to live updates: the browser session is verified once at startup, so Dajyu locks Create and Check and asks you to exit and restart.
 
 The Playwright browser profile (your logged-in session) is stored at:
 
@@ -269,7 +271,7 @@ GEMINI_API_KEY=AIza...
 | `DAJYU_START_TIME` | `mashup.startTime` | string | Local 24-hour start time (`HH:MM`). Today if still ahead, otherwise tomorrow. |
 | `DAJYU_AI_*` | `ai.*` | object | Optional AI analysis settings. Groq is primary and Gemini is the automatic fallback. |
 
-All settings can also be edited in `.env` (recommended) or `~/.dajyu/config.json`. The interactive **Settings** menu is still on the roadmap.
+Use **Settings** in the main menu to edit these values interactively, or edit `.env` / `~/.dajyu/config.json` directly. The menu writes to `.env`, so its changes win over `config.json`.
 
 ---
 
@@ -283,12 +285,64 @@ $ dajyu
   ✔ Manager access to group AbCdEf1234
 
 ? What do you want to do?
-❯ Create mashup
-  Check a mashup
-  Analyse a mashup (AI)
-  Settings
-  Exit
+❯ +  Create a mashup
+  ✓  Check a mashup
+  ◇  Analyse a mashup (AI)
+  ◇  Settings
+  ✕  Exit
 ```
+
+Select **Settings** to change the defaults that live in `.env`:
+
+```text
+  ◆ SETTINGS  .env defaults
+◆ Which settings?
+❯ Account & group     bharatSati  ·  chole_bhature
+  Check fairness      registrants  ·  fill missing
+  Problem selection   10 slots  ·  shuffled  ·  2 excluded tag(s)
+  Mashup defaults     120 min  ·  starts 23:00
+  AI analysis         disabled
+  →  Back to main menu
+```
+
+Selecting **Group** shows the account's Codeforces groups (current one marked); Dajyu verifies manager access before saving the new code.
+
+**Problem selection → Problem slots** manages one row per problem:
+
+```text
+  ◆ PROBLEM SLOTS  10 slots
+◆ Edit a problem slot:
+❯ Slot  1  800
+  Slot  2  900
+  ...
+  +  Add slot
+  ◇  Set slot count
+  →  Back to problem selection
+```
+
+- Select a slot to change its rating or delete it.
+- Ratings are chosen from a palette (800–3500, steps of 100), so an invalid rating cannot be typed.
+- **Add slot** appends one slot; **Set slot count** grows or shrinks the list to an exact problem count.
+- Each change writes both `DAJYU_RATINGS` and `DAJYU_PROBLEM_COUNT` immediately.
+
+Changing **Handle** or **Group** locks the main menu until restart:
+
+```text
+  ◆ MAIN MENU  restart required
+◆ What do you want to do?
+- +  Create a mashup restart required
+- ✓  Check a mashup restart required
+  ◇  Analyse a mashup (AI)
+❯ ◇  Settings
+  ✕  Exit and restart
+```
+
+### Navigation
+
+- Menus show a muted **← Back** row wherever there is a parent screen.
+- Press **Esc** to back out of a text input without saving, or as a shortcut for the Back row in a menu.
+- **Ctrl+C** still exits Dajyu.
+- Create's confirmation and Check's contest/apply prompts also have a Back row, so cancelling returns to the main menu instead of exiting.
 
 ### First run
 
@@ -373,9 +427,22 @@ Check is **idempotent**: running it again after it finished finds nothing left t
 
 Select a mashup and ask questions in a chat loop. The model receives only structured data computed by the tool (ratings, tags, solve counts, duration). It **cannot** trigger any action.
 
-### 5. Settings (planned)
+### 5. Settings
 
-The menu entry is a placeholder. For now, edit the `DAJYU_*` values in `.env` and restart Dajyu. Validation (e.g. `ratings.length === problemCount`, ratings between 800 and 3500 in steps of 100) runs at startup and prints the exact problem.
+```
+1. Pick a category: account, check fairness, problem selection, mashup or AI
+2. Pick a setting and enter its new value (Esc backs out of the field)
+3. Validate it immediately (integers, HH:MM, required fields)
+4. Update only that key in `.env`, preserving comments, order and secrets
+5. Refresh the in-memory config so the next action uses the new default
+6. For a handle/group change, lock Create and Check until Dajyu is restarted
+```
+
+Most changes apply live. Only **Handle** and **Group** need a restart, because the browser session and manager permissions were verified once at startup. Changing either one writes the new value immediately, disables Create and Check, and relabels Exit as **Exit and restart**. If you change it back to the original value before restarting, the lock clears.
+
+**Group** opens a list of the account's Codeforces groups (private groups included) and verifies manager access before saving. **Problem slots** replaces the old comma-separated ratings editor: every problem is a row, and you can change its rating from a fixed palette, delete it, add a slot, or set the exact slot count. Ratings are always valid multiples of 100 between 800 and 3500, and every change rewrites both `DAJYU_RATINGS` and `DAJYU_PROBLEM_COUNT` so the two can never drift apart. Editing **Preferred contest** to empty keeps the normal upcoming-contest picker; if `config.json` still has an old `check.contest`, that value can continue to act as the fallback until it is cleared there.
+
+API keys (`GROQ_API_KEY`, `GEMINI_API_KEY`) are secrets and are intentionally left out of the menu. Edit them directly in `.env`.
 
 ---
 
