@@ -4,7 +4,7 @@ import ora from 'ora';
 import { gradientText, palette, symbols, style } from './theme.js';
 
 const ANSI_PATTERN = /\x1b\[[0-9;]*m/g;
-const SPINNER_FRAMES = ['⣾', '⣽', '⣻', '⢿', '⡿', '⣟', '⣯', '⣷'];
+const SPINNER_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 const INDENT = '  ';
 
 /** Remove ANSI escape sequences. */
@@ -102,8 +102,40 @@ function tone(toneName) {
   return style[toneName] ?? style.brand;
 }
 
-function rule(width) {
-  return style.faint('─'.repeat(Math.max(4, width)));
+function repeat(char, count) {
+  return count > 0 ? char.repeat(count) : '';
+}
+
+/**
+ * Draw a bordered HUD panel around already-styled lines. `width` is a minimum
+ * content width; the widest line wins so aligned tables remain aligned.
+ */
+function frameLines(lines, { title = '', toneName = 'brand', width = 0 } = {}) {
+  const color = tone(toneName);
+  const contentWidth = Math.max(
+    width,
+    ...lines.map((line) => visibleWidth(line)),
+    title ? visibleWidth(title) + 2 : 0,
+  );
+  const inner = contentWidth + 2;
+  const titleText = title ? ` ${title} ` : '';
+  const fill = Math.max(0, inner - (title ? visibleWidth(titleText) + 1 : 0));
+
+  const top =
+    style.frame('╭') +
+    (title ? color('─') + color(titleText) : '') +
+    style.frame(repeat('─', fill)) +
+    style.frame('╮');
+  const bottom = style.frame(`╰${repeat('─', inner)}╯`);
+  const body = lines.map(
+    (line) => `${style.frame('│')} ${padAnsi(line, contentWidth)} ${style.frame('│')}`,
+  );
+
+  return [top, ...body, bottom];
+}
+
+function printFrame(lines, options) {
+  for (const line of frameLines(lines, options)) console.log(INDENT + line);
 }
 
 /** Wrap plain text to a visible width, collapsing whitespace. */
@@ -142,7 +174,7 @@ function wrapPlain(text, width) {
   return lines;
 }
 
-/** A lime gradient wordmark and a single-line tagline. */
+/** A gradient wordmark inside a HUD frame, plus a status strip. */
 export function showBanner() {
   const art = [
     '██████╗  █████╗      ██╗██╗   ██╗██╗   ██╗',
@@ -153,50 +185,59 @@ export function showBanner() {
     '╚═════╝ ╚═╝  ╚═╝ ╚════╝    ╚═╝    ╚═════╝',
   ];
 
-  const width = Math.min(
-    Math.max(...art.map((line) => visibleWidth(line))),
-    terminalWidth() - INDENT.length - 2,
-  );
+  const lines = [
+    '',
+    ...art.map((line) => ` ${gradientText(line.trimEnd())}`),
+    '',
+    ` ${style.tech(symbols.chip.repeat(10))}  ${style.tech('SYS')} ${style.faint(
+      symbols.pipe,
+    )} ${style.muted('ONLINE')}  ${style.faint(symbols.bullet)}  ${style.muted(
+      'codeforces mashup manager',
+    )}`,
+    ` ${style.muted('fair by construction')}  ${style.faint(symbols.bullet)}  ${style.tech(
+      'terminal HUD',
+    )}`,
+    '',
+  ];
 
   console.log();
-  for (const line of art) {
-    console.log(INDENT + gradientText(line.trimEnd()));
-  }
-  console.log(INDENT + rule(width));
-  console.log(
-    INDENT +
-      style.muted('codeforces mashup manager') +
-      style.faint(`  ${symbols.bullet}  `) +
-      style.brand('fair by construction'),
-  );
+  printFrame(lines, { title: `${symbols.diamond} DAJYU`, toneName: 'brand' });
   console.log();
 }
 
-/** One-line account / group status. */
+/** One-line account / group status, rendered as a HUD rail. */
 export function showContext({ handle, groupName, groupCode, browser }) {
   const group = groupName
     ? `${style.subtle(groupName)}${groupCode ? style.faint(` (${groupCode})`) : ''}`
     : style.subtle(groupCode || 'group');
+  const browserLabel = style.faint(String(browser || '').split(' — ')[0]);
 
   const parts = [
     `${style.success(symbols.dot)} ${chalk.bold(handle)}`,
-    group,
-    style.faint(String(browser || '').split(' — ')[0]),
+    `${style.tech(symbols.node)} ${group}`,
+    browserLabel ? `${style.faint(symbols.chip)} ${browserLabel}` : '',
   ].filter(Boolean);
 
-  console.log(INDENT + parts.join(style.faint(`   ${symbols.bullet}   `)));
+  console.log(
+    INDENT + style.brand(symbols.rail) + ' ' + parts.join(style.faint(`   ${symbols.bullet}   `)),
+  );
 }
 
-/** A light section heading with no full-width rule. */
+/** A bracketed HUD section heading. */
 export function showSection(title, subtitle = '') {
+  const label = String(title).toUpperCase();
+  const heading =
+    style.brand(symbols.rail) +
+    ' ' +
+    style.tech(symbols.node) +
+    ' ' +
+    style.tech('[') +
+    chalk.bold(style.brandBright(label)) +
+    style.tech(']') +
+    (subtitle ? `  ${style.faint(symbols.bullet)}  ${style.muted(subtitle)}` : '');
+
   console.log();
-  console.log(
-    INDENT +
-      style.brand(symbols.diamond) +
-      ' ' +
-      chalk.bold(String(title).toUpperCase()) +
-      (subtitle ? `  ${style.muted(subtitle)}` : ''),
-  );
+  console.log(INDENT + heading);
 }
 
 /** Aligned label/value lines, without indentation. */
@@ -212,19 +253,22 @@ export function showKeyValue(pairs) {
   }
 }
 
-/** A compact status line instead of a row of cards. */
+/** A row of HUD chips, one per stat. */
 export function showStats(items) {
   if (items.length === 0) return;
-  const parts = items.map(
-    (item) =>
-      `${chalk.bold(tone(item.tone)(String(item.value)))} ${style.muted(String(item.label).toLowerCase())}`,
-  );
-  console.log(INDENT + style.brand(symbols.dot) + '  ' + parts.join(style.faint('   ·   ')));
+  const parts = items.map((item) => {
+    const color = tone(item.tone);
+    return (
+      `${color(symbols.node)} ` +
+      `${chalk.bold(color(String(item.value)))} ` +
+      `${style.muted(String(item.label).toLowerCase())}`
+    );
+  });
+  console.log(INDENT + parts.join(style.faint(`   ${symbols.bullet}   `)));
 }
 
 /**
- * A minimal plan table: no box, no row separators, one header rule.
- * Returns `{ keep, replace, remove, fill }` counts.
+ * A boxed plan table. Returns `{ keep, replace, remove, fill }` counts.
  */
 export function showPlan(plan) {
   const keep = plan.keep.length;
@@ -232,7 +276,7 @@ export function showPlan(plan) {
   const remove = plan.remove?.length ?? 0;
   const fill = plan.fill.length;
 
-  const total = Math.min(terminalWidth() - INDENT.length, 100);
+  const total = Math.min(terminalWidth() - INDENT.length - 4, 100);
   const actionWidth = 9;
   const slotWidth = 4;
   const ratingWidth = 6;
@@ -246,8 +290,9 @@ export function showPlan(plan) {
     padPlain('RATING', ratingWidth),
   ].join('  ');
 
-  console.log(INDENT + style.muted(header));
-  console.log(INDENT + rule(visibleWidth(header)));
+  const rows = [];
+  rows.push(style.muted(header));
+  rows.push(style.faint('─'.repeat(visibleWidth(header))));
 
   const row = (actionText, actionColor, slot, problem, rating) => {
     const action =
@@ -256,7 +301,7 @@ export function showPlan(plan) {
     const slotCell = style.muted(padPlain(slot, slotWidth));
     const problemCell = padAnsi(problem, nameWidth);
     const ratingCell = style.muted(padPlain(String(rating), ratingWidth));
-    console.log(`${INDENT}${action}  ${slotCell}  ${problemCell}  ${ratingCell}`);
+    rows.push(`${action}  ${slotCell}  ${problemCell}  ${ratingCell}`);
   };
 
   for (const problem of plan.keep) {
@@ -284,21 +329,28 @@ export function showPlan(plan) {
     `${remove > 0 ? style.danger(String(remove)) : style.muted(String(remove))} ${style.muted('removed')}`,
     `${fill > 0 ? style.brand(String(fill)) : style.muted(String(fill))} ${style.muted('added')}`,
   ];
+
+  rows.push('');
+  rows.push(parts.join(style.faint(`   ${symbols.bullet}   `)));
+
   console.log();
-  console.log(INDENT + parts.join(style.faint(`   ${symbols.bullet}   `)));
+  printFrame(rows, { title: `${symbols.node} DIFF`, toneName: 'brand' });
 
   return { keep, replace, remove, fill };
 }
 
-/** A left-bar result block, used for success, warnings, and errors. */
+/** A framed result block, used for success, warnings, and errors. */
 function showBlock({ toneName = 'success', icon = symbols.check, heading, lines = [] }) {
   const color = tone(toneName);
 
+  const body = [
+    `${color(icon)} ${style.tech('STATUS')} ${style.faint('//')} ${chalk.bold(heading)}`,
+  ];
+  if (lines.length > 0) body.push('');
+  body.push(...lines);
+
   console.log();
-  console.log(`${INDENT}${color('▍')} ${color(icon)}  ${chalk.bold(heading)}`);
-  for (const line of lines) {
-    console.log(line === '' ? `${INDENT}${color('▍')}` : `${INDENT}${color('▍')}    ${line}`);
-  }
+  printFrame(body, { toneName });
 }
 
 /** The success result block shown at the end of a run. */
@@ -341,39 +393,39 @@ export function createSpinner(text) {
     text: style.muted(text),
     stream: process.stderr,
     color: 'green',
-    prefixText: INDENT,
-    spinner: { interval: 80, frames: SPINNER_FRAMES },
+    prefixText: `${INDENT}${style.brand(symbols.rail)} `,
+    spinner: { interval: 70, frames: SPINNER_FRAMES },
   });
 }
 
 export function success(message) {
-  console.log(`${INDENT}${style.success(symbols.check)} ${message}`);
+  console.log(`${INDENT}${style.success(symbols.rail)} ${style.success(symbols.check)} ${message}`);
 }
 
 export function warn(message) {
-  const width = Math.max(32, terminalWidth() - INDENT.length - 2);
+  const width = Math.max(32, terminalWidth() - INDENT.length - 4);
   const lines = String(message)
     .split('\n')
     .flatMap((line) => wrapPlain(line, width));
 
-  console.log(`${INDENT}${style.warning(symbols.warn)} ${style.warning(lines[0] ?? '')}`);
+  console.log(`${INDENT}${style.warning(symbols.rail)} ${style.warning(symbols.warn)} ${style.warning(lines[0] ?? '')}`);
   for (const line of lines.slice(1)) {
-    console.log(`${INDENT}  ${style.warning(line)}`);
+    console.log(`${INDENT}${style.warning(symbols.rail)}   ${style.warning(line)}`);
   }
 }
 
 export function fail(message) {
   const [first, ...rest] = String(message).split('\n');
-  console.log(`${INDENT}${style.danger(symbols.cross)} ${style.danger(first)}`);
+  console.log(`${INDENT}${style.danger(symbols.rail)} ${style.danger(symbols.cross)} ${style.danger(first)}`);
   for (const line of rest) {
-    console.log(`${INDENT}  ${style.muted(line)}`);
+    console.log(`${INDENT}${style.danger(symbols.rail)}   ${style.muted(line)}`);
   }
 }
 
 export function info(message) {
   const [first, ...rest] = String(message).split('\n');
-  console.log(`${INDENT}${style.muted(first)}`);
+  console.log(`${INDENT}${style.tech(symbols.rail)} ${style.tech(symbols.bullet)} ${style.muted(first)}`);
   for (const line of rest) {
-    console.log(`${INDENT}${style.muted(line)}`);
+    console.log(`${INDENT}${style.tech(symbols.rail)}   ${style.muted(line)}`);
   }
 }

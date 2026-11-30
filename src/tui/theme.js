@@ -11,15 +11,21 @@ export const palette = {
   brandBright: '#d9f99d',
   accent: '#84cc16',
   accentBright: '#bef264',
+  tech: '#5eead4',
+  techDim: '#2dd4bf',
   success: '#a3e635',
   warning: '#fbbf24',
-  danger: '#f87171',
-  info: '#a3e635',
+  danger: '#fb7185',
+  info: '#5eead4',
   text: '#e5e7eb',
   subtle: '#a1a1aa',
   muted: '#71717a',
   faint: '#3f3f46',
+  grid: '#3f3f46',
+  frame: '#52525b',
   ink: '#0a0a0a',
+  selectionBg: '#1a2e05',
+  selectionFg: '#ecfccb',
 };
 
 const paint = (color) => (text) => chalk.hex(color)(text);
@@ -29,6 +35,8 @@ export const style = {
   brandBright: paint(palette.brandBright),
   accent: paint(palette.accent),
   accentBright: paint(palette.accentBright),
+  tech: paint(palette.tech),
+  techDim: paint(palette.techDim),
   success: paint(palette.success),
   warning: paint(palette.warning),
   danger: paint(palette.danger),
@@ -37,6 +45,8 @@ export const style = {
   subtle: paint(palette.subtle),
   muted: paint(palette.muted),
   faint: paint(palette.faint),
+  grid: paint(palette.grid),
+  frame: paint(palette.frame),
 };
 
 export const symbols = {
@@ -49,7 +59,13 @@ export const symbols = {
   arrow: '→',
   bullet: '·',
   diamond: '◆',
+  rail: '▌',
+  pipe: '│',
+  chip: '▰',
+  node: '◈',
+  spark: '✦',
 };
+
 
 function parseHex(value) {
   const hex = value.replace('#', '');
@@ -75,7 +91,7 @@ function mix(from, to, t) {
 }
 
 /** Paint text with a smooth left-to-right gradient across several stops. */
-export function gradientText(text, stops = [palette.brandBright, palette.brand, palette.accent]) {
+export function gradientText(text, stops = [palette.brandBright, palette.brand, palette.tech]) {
   const chars = [...text];
   const span = Math.max(1, chars.length - 1);
   const segments = Math.max(1, stops.length - 1);
@@ -97,23 +113,25 @@ export function gradientText(text, stops = [palette.brandBright, palette.brand, 
  */
 export const promptTheme = {
   prefix: {
-    idle: style.brand(symbols.diamond),
-    done: style.success(symbols.check),
-    canceled: style.warning(symbols.cross),
-    error: style.danger(symbols.cross),
+    idle: style.brand(`  ${symbols.rail}`),
+    done: style.success(`  ${symbols.check}`),
+    canceled: style.warning(`  ${symbols.cross}`),
+    error: style.danger(`  ${symbols.cross}`),
   },
   spinner: {
-    interval: 80,
-    frames: ['⣾', '⣽', '⣻', '⢿', '⡿', '⣟', '⣯', '⣷'],
+    interval: 70,
+    frames: ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'],
   },
   style: {
-    answer: (text) => style.accentBright(text),
-    message: (text, status) => (status === 'done' ? style.muted(text) : chalk.bold(text)),
+    answer: (text) => style.tech(`${symbols.arrow} ${text}`),
+    message: (text, status) => (status === 'done' ? style.muted(text) : chalk.bold(style.text(text))),
     error: (text) => style.danger(`${symbols.cross} ${text}`),
-    defaultAnswer: (text) => style.muted(`(${text})`),
+    defaultAnswer: (text) => style.faint(`[${text}]`),
     help: (text) => style.muted(text),
-    highlight: (text) => style.brandBright(chalk.bold(text)),
-    key: (text) => style.brand(`<${text}>`),
+    keysHelp: (text) => style.faint(text),
+    highlight: (text) => chalk.bgHex(palette.selectionBg).hex(palette.selectionFg).bold(text),
+    key: (text) => style.tech(`‹${text}›`),
     description: (text) => style.subtle(text),
+    disabled: (text) => style.faint(text),
   },
 };
