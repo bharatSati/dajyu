@@ -1,4 +1,4 @@
-import { formatStartDay, formatStartTime } from '../core/schedule.js';
+import { formatStartDay, formatStartTime, startsMatch } from '../core/schedule.js';
 import { BASE_URL, gotoCodeforces } from './session.js';
 
 /** Path of a group page, with the code URL-encoded. */
@@ -209,10 +209,35 @@ export async function scheduleGroupContest(page, groupCode, contestId, startAt) 
     initialDatetime: document.querySelector('input[name="initialDatetime"]')?.value ?? '',
   }));
 
-  if (saved.startDay !== day || !saved.startTime.startsWith(time)) {
-    throw new Error(
-      `Codeforces did not save the start time (wanted ${day} ${time}, got ${saved.startDay} ${saved.startTime}).`,
-    );
+  if (!startsMatch(saved.startDay, saved.startTime, day, time)) {
+    // The edit form can normalise or hide its fields. Fall back to the group
+    // listing, which is the same source Check reads, before reporting failure.
+    let listed = null;
+    try {
+      const listing = await listGroupContests(page, groupCode);
+      page = listing.page;
+      const entry = listing.contests.find((contest) => contest.contestId === id);
+      const match = String(entry?.startTime ?? '').match(
+        /^([A-Z][a-z]{2}\/\d{1,2}\/\d{4})\s+(\d{1,2}:\d{2})/,
+      );
+      if (match) listed = { startDay: match[1], startTime: match[2] };
+    } catch {
+      // Keep the edit-page values and report the mismatch below.
+    }
+
+    if (!listed || !startsMatch(listed.startDay, listed.startTime, day, time)) {
+      throw new Error(
+        `Codeforces did not save the start time (wanted ${day} ${time}, got ${saved.startDay} ${saved.startTime}).`,
+      );
+    }
+
+    return {
+      page,
+      contestId: id,
+      startDay: listed.startDay,
+      startTime: listed.startTime,
+      initialDatetime: saved.initialDatetime,
+    };
   }
 
   return { page, contestId: id, startDay: saved.startDay, startTime: saved.startTime, initialDatetime: saved.initialDatetime };

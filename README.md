@@ -2,9 +2,15 @@
 
 > **Dajyu** is a Codeforces mashup bot: a lightweight, terminal-based CF Mashup Manager.
 
-A lightweight, terminal-based tool that **creates, schedules and maintains Codeforces mashup contests**. Create builds an empty mashup, adds it to the configured group and schedules it at 23:00 local time (or the next day if 23:00 has passed). Check then reads the contest's registrants *and the contest creator*, builds a ban hash from their solves and swaps out any problem somebody has already solved.
+A lightweight, terminal-based tool that **creates, schedules and maintains Codeforces mashup contests**. Create builds an empty mashup, adds it to the configured group and schedules it at 23:00 local time (or the next day if 23:00 has passed). Check then reads the contest's participants (registrants or group members) *and the contest creator*, builds a ban hash from their solves, and reconciles the contest to the exact rating slots you configured.
 
 Built with **Node.js**, **Playwright** (authenticated browser automation) and the **Codeforces API**. There is no database and no contest history: Codeforces is the single source of truth.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/bharatSati/dajyu/main/docs/screenshots/ui_dajyu.png" alt="Dajyu main menu: framed banner, session rail and four actions" width="900">
+</p>
+
+<p align="center"><em>The Dajyu terminal HUD: framed banner, live session rail and the main menu.</em> · <a href="#2-create-mashup">Create demo</a> · <a href="#3-check-mashups">Check demo</a></p>
 
 ---
 
@@ -43,7 +49,7 @@ Running mashups for a group by hand looks like this:
 3. Set its start time.
 4. Later, keep the problem set fair: check who has solved what and swap problems.
 
-Dajyu automates creation, adding, scheduling and the fairness check. Create makes the empty contest; Check reads who registered for it, bans the problems they have already solved, and swaps in clean problems of the same rating.
+Dajyu automates creation, adding, scheduling and the fairness check. Create makes the empty contest; Check reads the contest's participants (or the group's members), bans the problems they have already solved, and reconciles the problem set to the configured rating multiset.
 
 ---
 
@@ -53,8 +59,8 @@ Dajyu automates creation, adding, scheduling and the fairness check. Create make
 |---|---|
 | **Session check** | On startup, verifies you are logged in to the correct Codeforces account and can manage the configured group. |
 | **Create mashup** | Creates an **empty** mashup (no problems yet), adds it to the group, schedules it at 23:00 local time (today or tomorrow if 23:00 has passed), and returns the group link to share. No `user.status` calls are made. |
-| **Check mashups** | Reads the latest (or chosen) mashup's **registrants plus the contest creator**, builds the ban hash from their accepted submissions (keeping each problem's rating), replaces every problem someone solved with an unsolved problem of the **same rating**, keeps only problems whose rating still has a slot in `DAJYU_RATINGS`, removes the rest, fills every missing rating, then verifies the result. |
-| **Settings** | Interactive editor for the common defaults in `.env`: handle, group, participant source, problem slots, tags, and mashup title/duration/start time. Group can be picked from the account's own Codeforces groups. Advanced filters (preferred contest, fill missing, minimum contest id, extra/ignored handles) stay editable directly in `.env`. Changes are written without touching comments or secrets. Most apply immediately; handle/group changes lock Create and Check until Dajyu is restarted. |
+| **Check mashups** | Reads the chosen mashup's **registrants (or group members) plus the contest creator**, builds the ban hash from their accepted submissions (keeping each problem's rating), and reconciles the contest to the **exact rating multiset** in `DAJYU_RATINGS`: clean problems are kept first, solved problems are replaced only when no clean duplicate fits, unrequested ratings and surplus slots are removed, and every remaining missing rating is filled. Then verifies the result. |
+| **Settings** | Interactive editor for the essentials in `.env`: handle, group, participant source, problem slots, tags, and mashup title/duration/start time. Group can be picked from the account's own Codeforces groups. Problem slots are edited one row at a time (add, change rating, delete); there is no separate slot-count field. Advanced filters (preferred contest, fill missing, minimum contest id, extra/ignored handles) stay editable directly in `.env`. Changes are written without touching comments or secrets. Most apply immediately; handle/group changes lock Create and Check until Dajyu is restarted. |
 
 ---
 
@@ -78,7 +84,7 @@ After that:
 - A replacement is `pool[rating].pop()`, which is **O(1)** and **guaranteed clean**, so there is no re-checking and no retry loop.
 - Distinct problems that share a title are **not** conflated. A same-titled problem with another rating stays in the pool, and only the exact solved copy (or its same-name, same-rating Div1/Div2 copy) is banned.
 
-The ban hash is rebuilt from scratch on every Check, from the contest's **current registrants plus the contest creator** (`DAJYU_HANDLE`), so people who registered since last time and the creator's own solves are included automatically and newly solved problems are caught. The creator is always included even though a manager normally does not appear in the registrants list. It lives only in memory and is discarded when the run ends.
+The ban hash is rebuilt from scratch on every Check, from the contest's **current participants** — registrants or group members, depending on `DAJYU_PARTICIPANT_SOURCE` — plus the contest creator (`DAJYU_HANDLE`), so people who registered since last time and the creator's own solves are included automatically and newly solved problems are caught. The creator is always included even though a manager normally does not appear in the registrants list. It lives only in memory and is discarded when the run ends.
 
 **API cost for a fairness run:** `P + 1` calls (P = number of participants), no matter how many problems or replacements there are. **Create currently costs 0 API calls.**
 
@@ -90,7 +96,7 @@ The ban hash is rebuilt from scratch on every Check, from the contest's **curren
 |---|---|
 | Runtime | Node.js ≥ 22 (built-in `fetch`) |
 | Language | JavaScript (ES modules) |
-| Terminal UI | [`@inquirer/prompts`](https://www.npmjs.com/package/@inquirer/prompts) for menus, `chalk` for colour, `ora` for spinners, and a small aligned renderer for the plan |
+| Terminal UI | [`@inquirer/prompts`](https://www.npmjs.com/package/@inquirer/prompts) for menus, `chalk` for colour, `ora` for spinners, and a small ANSI-width-safe renderer for the framed HUD, plan box and result panels |
 | Browser automation | [`playwright`](https://playwright.dev/) (system Chrome with persistent context; bundled Chromium fallback) |
 | Data source | Codeforces public API (`https://codeforces.com/api/`) |
 | Config storage | `.env` for defaults, with `~/.dajyu/config.json` as a fallback |
@@ -184,21 +190,23 @@ DAJYU_DURATION_MINUTES=120
 DAJYU_START_TIME=23:00
 ```
 
+Only the essentials appear in the **Settings** menu. `DAJYU_CHECK_CONTEST`, `DAJYU_CHECK_FILL_MISSING`, `DAJYU_MIN_CONTEST_ID`, `DAJYU_EXTRA_HANDLES` and `DAJYU_IGNORE_HANDLES` are advanced overrides that stay editable in `.env` / `~/.dajyu/config.json`.
+
 | Variable | Default | Description |
 |---|---|---|
 | `DAJYU_HANDLE` | *(required)* | Codeforces handle that must be logged in. If the browser is logged in as someone else, Dajyu warns and waits for you to switch. It is also always included in Check's ban hash, because the contest creator usually does not appear in the registrants list. |
 | `DAJYU_GROUP` | *(required)* | Group **name** or URL code. Names are resolved to the real code (e.g. `3VfsRQbsMi`) on startup. |
 | `DAJYU_PARTICIPANT_SOURCE` | `registrants` | `registrants` (the contest's own registrants) or `groupMembers`. The creator (`DAJYU_HANDLE`) is always added on top. Used by Check. |
-| `DAJYU_CHECK_CONTEST` | *(empty)* | Contest to check. Accepts a contest id or part of a title. Check always shows a picker with every **upcoming** contest, newest first, with the latest selected by default. A configured contest is pre-selected only if it is still upcoming; a started or unknown value is ignored with a warning. |
-| `DAJYU_CHECK_FILL_MISSING` | `true` | Add problems until the mashup reaches `DAJYU_PROBLEM_COUNT`. |
+| `DAJYU_CHECK_CONTEST` | *(empty)* | **Advanced.** Contest to check. Accepts a contest id or part of a title. Check always shows a picker with every **upcoming** contest, newest first, with the latest selected by default. A configured contest is pre-selected only if it is still upcoming; a started or unknown value is ignored with a warning. |
+| `DAJYU_CHECK_FILL_MISSING` | `true` | **Advanced.** Add problems until the mashup reaches `DAJYU_PROBLEM_COUNT`. Set `false` to leave missing slots empty. |
 | `DAJYU_RATINGS` | `800,900,1000,1100,1200,1300,1400,1500,1600,1700` | Problem-selection defaults: the required rating multiset, one rating per slot, comma separated. Duplicates mean multiple slots at that rating. Not used by Create (which adds no problems). |
 | `DAJYU_PROBLEM_COUNT` | `10` | Number of problems for problem selection. Must equal the number of ratings; leave empty to follow `DAJYU_RATINGS`. Check keeps exactly this rating multiset. |
 | `DAJYU_INCLUDE_TAGS` | *(empty)* | If set, a problem must have at least one of these tags. |
 | `DAJYU_EXCLUDE_TAGS` | `*special,interactive` | A problem with any of these tags is never picked. |
-| `DAJYU_MIN_CONTEST_ID` | `1000` | Skip problems older than this contest id. |
-| `DAJYU_EXTRA_HANDLES` | *(empty)* | Extra handles included by the fairness/Check flow. |
-| `DAJYU_IGNORE_HANDLES` | *(empty)* | Handles removed from the fairness/Check participant list. |
-| `DAJYU_TITLE_TEMPLATE` | `Mashup ({n}) - {date}` | New mashup title. Placeholders: `{n}`, `{date}` (scheduled start date), `{group}`, `{handle}`. |
+| `DAJYU_MIN_CONTEST_ID` | `1000` | **Advanced.** Skip problems older than this contest id. |
+| `DAJYU_EXTRA_HANDLES` | *(empty)* | **Advanced.** Extra handles included by the fairness/Check flow. |
+| `DAJYU_IGNORE_HANDLES` | *(empty)* | **Advanced.** Handles removed from the fairness/Check participant list. |
+| `DAJYU_TITLE_TEMPLATE` | `Practice Mashup #{n}` | New mashup title. Placeholders: `{n}`, `{date}` (scheduled start date), `{group}`, `{handle}`. |
 | `DAJYU_DURATION_MINUTES` | `120` | Mashup duration in minutes. |
 | `DAJYU_START_TIME` | `23:00` | Local 24-hour start time. If it has passed today, the mashup is scheduled for tomorrow. |
 
@@ -229,15 +237,15 @@ DAJYU_START_TIME=23:00
 | `DAJYU_HANDLE` | `handle` | string | Your Codeforces handle. Used to verify the browser session and as the `{handle}` title placeholder. |
 | `DAJYU_GROUP` | `groupCode` | string | The group's code from its URL: `codeforces.com/group/<groupCode>`. A group **name** (e.g. `chole_bhature`) is also accepted and resolved to the real code on startup. |
 | `DAJYU_PARTICIPANT_SOURCE` | `participantSource` | `"registrants"` \| `"groupMembers"` | Who counts as a participant during Check. Defaults to the contest's registrants. The creator (`handle`) is always included on top. |
-| `DAJYU_CHECK_CONTEST` | `check.contest` | string | Preferred contest. Check always lists the upcoming group contests (latest first, latest selected by default); a configured id/title is pre-selected only if it is still upcoming. |
-| `DAJYU_CHECK_FILL_MISSING` | `check.fillMissing` | boolean | Fill the contest up to `problemCount` when it has fewer problems. |
-| `DAJYU_PROBLEM_COUNT` | `problemCount` | number | Number of problems for problem selection. Must equal `ratings.length`. Check enforces exactly this rating multiset (kept, replaced or filled); Create does not add problems. |
-| `DAJYU_RATINGS` | `ratings` | number[] | Target rating per slot, in order (slot A, B, C…). Ratings are multiples of 100. |
+| `DAJYU_CHECK_CONTEST` | `check.contest` | string | **Advanced.** Preferred contest. Check always lists the upcoming group contests (latest first, latest selected by default); a configured id/title is pre-selected only if it is still upcoming. |
+| `DAJYU_CHECK_FILL_MISSING` | `check.fillMissing` | boolean | **Advanced.** Fill the contest up to `problemCount` when it has fewer problems. Set `false` to leave missing slots empty. |
+| `DAJYU_PROBLEM_COUNT` | `problemCount` | number | Number of problems for problem selection. Must equal `ratings.length`; the Settings slot editor rewrites it automatically. Check enforces exactly this rating multiset (kept, replaced or filled); Create does not add problems. |
+| `DAJYU_RATINGS` | `ratings` | number[] | Target rating per slot, comma separated. Duplicates mean multiple slots at that rating. The order is display only: Check matches it as a multiset, so slots never depend on contest position. Ratings are multiples of 100 from 800 to 3500. |
 | `DAJYU_INCLUDE_TAGS` | `tags.include` | string[] | If non-empty, a problem must have **at least one** of these tags. |
 | `DAJYU_EXCLUDE_TAGS` | `tags.exclude` | string[] | A problem with **any** of these tags is never picked. `*special` is recommended. |
-| `DAJYU_MIN_CONTEST_ID` | `minContestId` | number | Skip very old problems (contest ID below this). Optional. |
-| `DAJYU_EXTRA_HANDLES` | `extraHandles` | string[] | Extra handles included by the fairness/Check flow (e.g. guests). |
-| `DAJYU_IGNORE_HANDLES` | `ignoreHandles` | string[] | Handles whose solves are **not** counted during Check. |
+| `DAJYU_MIN_CONTEST_ID` | `minContestId` | number | **Advanced.** Skip very old problems (contest ID below this). Optional. |
+| `DAJYU_EXTRA_HANDLES` | `extraHandles` | string[] | **Advanced.** Extra handles included by the fairness/Check flow (e.g. guests). |
+| `DAJYU_IGNORE_HANDLES` | `ignoreHandles` | string[] | **Advanced.** Handles whose solves are **not** counted during Check. |
 | `DAJYU_TITLE_TEMPLATE` | `mashup.titleTemplate` | string | Title for new mashups. `{n}` is the next number, `{date}` is the scheduled start date, plus `{group}` and `{handle}`. |
 | `DAJYU_DURATION_MINUTES` | `mashup.durationMinutes` | number | Mashup duration in minutes. |
 | `DAJYU_START_TIME` | `mashup.startTime` | string | Local 24-hour start time (`HH:MM`). Today if still ahead, otherwise tomorrow. |
@@ -251,11 +259,24 @@ Use **Settings** in the main menu to edit these values interactively, or edit `.
 ```
 $ dajyu
 
-  Dajyu: CF Mashup Manager
-  ✔ Logged in as your_handle
-  ✔ Manager access to group AbCdEf1234
+  ╭─ ◆ DAJYU ───────────────────────────────────────────────╮
+  │                                                         │
+  │  ██████╗  █████╗      ██╗██╗   ██╗██╗   ██╗             │
+  │  ██╔══██╗██╔══██╗     ██║╚██╗ ██╔╝██║   ██║             │
+  │  ██║  ██║███████║     ██║ ╚████╔╝ ██║   ██║             │
+  │  ██║  ██║██╔══██║██   ██║  ╚██╔╝  ██║   ██║             │
+  │  ██████╔╝██║  ██║╚█████╔╝   ██║   ╚██████╔╝             │
+  │  ╚═════╝ ╚═╝  ╚═╝ ╚════╝    ╚═╝    ╚═════╝              │
+  │                                                         │
+  │  ▰▰▰▰▰▰▰▰▰▰  SYS │ ONLINE  ·  codeforces mashup manager │
+  │  fair by construction  ·  terminal HUD                  │
+  │                                                         │
+  ╰─────────────────────────────────────────────────────────╯
 
-? What do you want to do?
+  ▌ ● your_handle   ·   ◈ your group (AbCdEf1234)   ·   ▰ Google Chrome
+
+  ▌ ◈ [MAIN MENU]  ·  choose an action
+  ▌ What do you want to do?
 ❯ +  Create a mashup
   ✓  Check a mashup
   ◇  Settings
@@ -265,8 +286,8 @@ $ dajyu
 Select **Settings** to change the defaults that live in `.env`:
 
 ```text
-  ◆ SETTINGS  .env defaults
-◆ Which settings?
+  ▌ ◈ [SETTINGS]  ·  .env defaults
+  ▌ Which settings?
 ❯ Account & group     bharatSati  ·  chole_bhature
   Check fairness      contest registrants
   Problem selection   10 slots  ·  2 excluded tag(s)
@@ -279,8 +300,8 @@ Selecting **Group** shows the account's Codeforces groups (current one marked); 
 **Problem selection → Problem slots** manages one row per problem:
 
 ```text
-  ◆ PROBLEM SLOTS  10 slots
-◆ Edit a problem slot:
+  ▌ ◈ [PROBLEM SLOTS]  ·  10 slots
+  ▌ Edit a problem slot:
 ❯ Slot  1  800
   Slot  2  900
   ...
@@ -290,14 +311,14 @@ Selecting **Group** shows the account's Codeforces groups (current one marked); 
 
 - Select a slot to change its rating or delete it.
 - Ratings are chosen from a palette (800–3500, steps of 100), so an invalid rating cannot be typed.
-- **Add slot** appends one slot; delete a slot to reduce the count.
+- **Add slot** appends one slot; delete a slot to reduce the count. There is no separate "Set slot count" option.
 - Each change writes both `DAJYU_RATINGS` and `DAJYU_PROBLEM_COUNT` immediately.
 
 Changing **Handle** or **Group** locks the main menu until restart:
 
 ```text
-  ◆ MAIN MENU  restart required
-◆ What do you want to do?
+  ▌ ◈ [MAIN MENU]  ·  restart required
+  ▌ What do you want to do?
 - +  Create a mashup restart required
 - ✓  Check a mashup restart required
 ❯ ◇  Settings
@@ -306,7 +327,7 @@ Changing **Handle** or **Group** locks the main menu until restart:
 
 ### Navigation
 
-- Menus show a muted **← Back** row wherever there is a parent screen.
+- Menus show a muted **→ Back** row wherever there is a parent screen.
 - Press **Esc** to back out of a text input without saving, or as a shortcut for the Back row in a menu.
 - **Ctrl+C** still exits Dajyu.
 - Create's confirmation and Check's contest/apply prompts also have a Back row, so cancelling returns to the main menu instead of exiting.
@@ -362,6 +383,16 @@ The final line is the shareable link:
 https://codeforces.com/group/<groupCode>/contest/<contestId>
 ```
 
+<p align="center">
+  <a href="https://github.com/bharatSati/dajyu/raw/main/docs/demo/create_demo.mp4">
+    <img src="https://raw.githubusercontent.com/bharatSati/dajyu/main/docs/demo/create_demo.jpg" alt="Create demo — click to watch" width="900">
+  </a>
+</p>
+
+<p align="center"><em>▶ <a href="https://github.com/bharatSati/dajyu/raw/main/docs/demo/create_demo.mp4">Watch the Create demo</a> — empty mashup → added to the group → scheduled → shareable link.</em></p>
+
+[Open the Create demo video](https://github.com/bharatSati/dajyu/raw/main/docs/demo/create_demo.mp4)
+
 ### 3. Check Mashups
 
 ```
@@ -384,8 +415,8 @@ https://codeforces.com/group/<groupCode>/contest/<contestId>
       same rating (clean problems are preferred, so a clean duplicate is kept
       instead whenever one exists)
     - rating has no free slot (or is not in the settings) → REMOVE it
-11. Every rating slot still empty in the hash is filled with a problem of exactly
-    that rating (the order across slots is shuffled, not tied to settings order)
+11. Every rating slot still empty in the multiset is filled with a problem of
+    exactly that rating (the fill order is randomised; slot position is irrelevant)
 12. Show the plan (KEEP / REPLACE / REMOVE / ADD) and confirm
 13. Playwright: delete the removed/replaced problems, add the replacements and fills
 14. Re-read the contest and verify the final list matches the plan
@@ -395,6 +426,16 @@ https://codeforces.com/group/<groupCode>/contest/<contestId>
 Check is **idempotent**: running it again after it finished finds nothing left to replace. A contest with no registrants yet is still filled up to the intended problem count; only the creator's solves can be banned at that point.
 
 **Recommended:** run **Check** shortly before each mashup starts. That shrinks the window in which someone could solve a problem after the check.
+
+<p align="center">
+  <a href="https://github.com/bharatSati/dajyu/raw/main/docs/demo/check_demo.mp4">
+    <img src="https://raw.githubusercontent.com/bharatSati/dajyu/main/docs/demo/check_demo.jpg" alt="Check demo — click to watch" width="900">
+  </a>
+</p>
+
+<p align="center"><em>▶ <a href="https://github.com/bharatSati/dajyu/raw/main/docs/demo/check_demo.mp4">Watch the Check demo</a> — pick an upcoming contest, review the KEEP / REPLACE / REMOVE / ADD plan, then apply.</em></p>
+
+[Open the Check demo video](https://github.com/bharatSati/dajyu/raw/main/docs/demo/check_demo.mp4)
 
 ### 4. Settings
 
@@ -477,17 +518,42 @@ share a title can both stay available. `takeFromPool()` still uses a name-based
 
 ```js
 // core/check.js
-export function planCheck({ current, banned, pool, desiredRatings, fillMissing }) {
+export function planCheck({
+  current,
+  banned,
+  pool,
+  desiredRatings,
+  problemCount = desiredRatings.length,
+  fillMissing = true,
+}) {
   // Settings ratings are the required multiset: [1200,1300,1300] means two 1300s.
   const required = new Map();
   for (const rating of desiredRatings) {
     required.set(rating, (required.get(rating) ?? 0) + 1);
   }
 
-  // Per rating, reserve slots for clean problems first, then for solved ones.
-  // Surplus solved problems are removed instead of replaced when a clean
-  // problem of the same rating can take the slot.
-  const { keepClean, replaceSolved, missing } = reserveSlots(current, banned, required);
+  // Count clean and solved candidates for every required rating.
+  const cleanCount = new Map();
+  const solvedCount = new Map();
+  for (const problem of current) {
+    if (!problem.rating || !required.has(problem.rating)) continue;
+    const bucket = isBanned(banned, problem) ? solvedCount : cleanCount;
+    bucket.set(problem.rating, (bucket.get(problem.rating) ?? 0) + 1);
+  }
+
+  // Reserve clean problems first. Only slots that clean problems cannot cover
+  // are allowed to replace a solved problem.
+  const keepClean = new Map();
+  const keepSolved = new Map();
+  const missing = [];
+
+  for (const [rating, slots] of required) {
+    const clean = Math.min(slots, cleanCount.get(rating) ?? 0);
+    const solved = Math.min(slots - clean, solvedCount.get(rating) ?? 0);
+    keepClean.set(rating, clean);
+    keepSolved.set(rating, solved);
+    for (let index = clean + solved; index < slots; index += 1) missing.push(rating);
+  }
 
   const used = new Set(current.map(problemKey));
   const keep = [];
@@ -495,19 +561,23 @@ export function planCheck({ current, banned, pool, desiredRatings, fillMissing }
   const remove = [];
 
   for (const problem of current) {
-    const rating = problem.rating;
-    if (!required.has(rating)) {
-      remove.push(problem);             // rating not requested by the settings
-    } else if (!isBanned(banned, problem) && takeReserved(keepClean, rating)) {
+    // An unrated contest copy can still borrow its rating from the ban hash.
+    const rating = problem.rating ?? bannedRating(banned, problem) ?? null;
+
+    if (rating === null || !required.has(rating)) {
+      remove.push(problem);            // rating the settings do not ask for
+    } else if (!isBanned(banned, problem) && (keepClean.get(rating) ?? 0) > 0) {
+      keepClean.set(rating, keepClean.get(rating) - 1);
       keep.push(problem);
-    } else if (isBanned(banned, problem) && takeReserved(replaceSolved, rating)) {
+    } else if (isBanned(banned, problem) && (keepSolved.get(rating) ?? 0) > 0) {
+      keepSolved.set(rating, keepSolved.get(rating) - 1);
       replace.push({ old: problem, new: takeFromPool(pool, rating, used) });
     } else {
-      remove.push(problem);             // surplus of a requested rating
+      remove.push(problem);            // surplus slot or droppable solved copy
     }
   }
 
-  // Slots still empty in the hash are filled with exactly that rating.
+  // Every slot still empty in the multiset is filled with exactly that rating.
   const fill = fillMissing
     ? shuffle(missing).map((rating) => takeFromPool(pool, rating, used))
     : [];
@@ -593,6 +663,7 @@ dajyu/
 │   ├── index.js                 # Entry point: startup checks + main menu loop
 │   ├── config/
 │   │   ├── paths.js             # ~/.dajyu paths
+│   │   ├── envFile.js           # Comment-preserving .env writer
 │   │   └── settings.js          # load / validate / save + .env overrides
 │   ├── api/
 │   │   └── codeforces.js        # Rate-limited CF API client
@@ -612,18 +683,24 @@ dajyu/
 │   │   └── title.js             # Title template + date formatting
 │   ├── workflows/
 │   │   ├── create.js            # Create → add to group → schedule
-│   │   └── check.js             # Check → registrants → ban hash → replace/fill
+│   │   ├── check.js             # Check → participants → ban hash → reconcile
+│   │   └── settings.js          # Interactive .env editor + group/slot pickers
 │   └── tui/
-│       ├── theme.js             # Palette, gradient wordmark, prompt theme
-│       ├── prompts.js           # Inquirer prompt wrappers with the theme applied
-│       └── render.js            # Banner, panels, stat cards, plan table, spinners
+│       ├── theme.js             # Palette, gradient, HUD symbols, prompt theme
+│       ├── prompts.js           # Inquirer wrappers with Back/Esc support
+│       └── render.js            # Framed banner, HUD sections, plan box, panels
 ├── tests/
 │   ├── settings.test.js
 │   ├── env-defaults.test.js
+│   ├── env-file.test.js
 │   ├── group-match.test.js
 │   ├── create-core.test.js
 │   ├── check-core.test.js
+│   ├── navigation.test.js
 │   └── schedule.test.js
+├── docs/
+│   ├── demo/                    # Create/Check demo videos and poster frames
+│   └── screenshots/             # Main terminal UI screenshot
 ├── .env.example                 # Template for all defaults
 ├── package.json
 └── README.md
@@ -652,7 +729,8 @@ All calls go through one queue that enforces **≥ 2 s between requests**. On HT
 | `openSession()` | `chromium.launchPersistentContext(profileDir, { headless: false })` |
 | `getLoggedInHandle(page)` | Reads the handle from the header; `null` if logged out |
 | `ensureCorrectAccount(page, handle)` | Loops with prompts until the right account is logged in |
-| `ensureGroupAccess(page, groupCode)` | Confirms manager controls are present; resolves a group name to its real code and returns `{ code, name, page }` |
+| `ensureGroupAccess(page, groupCode, opts)` | Confirms manager controls are present; resolves a group name to its real code and returns `{ code, name, page }` |
+| `listAccountGroups(page, handle)` | Returns `{ page, handle, groups: [{ code, name }] }` for the Settings group picker, including private groups |
 | `resolveGroupCode(page, name)` | Searches your profile's Groups tab (`/groups/with/<handle>`) then the public group directory for an exact name/code match |
 
 ### `browser/group.js`
@@ -744,7 +822,7 @@ Mashups in a private group are generally **not visible** through public API meth
 - Uses a **persistent context**, so your login survives between runs. Credentials are never stored by the tool.
 - Prefers **installed Google Chrome** over Playwright's bundled Chromium and removes the automation flag, because Codeforces' bot check blocks the bundled/headless browser. Headed mode is required for the same reason.
 - Waits for the "security verification" interstitial to clear before reading the page. If it does not clear, complete it in the browser window.
-- Runs **headed** by default, so you can see what's happening and log in when needed. Headless mode can be enabled once the session is stable.
+- Runs **headed** by default and always in practice: Codeforces' bot check blocks bundled Chromium and headless mode. There is no headless setting.
 - Selectors are kept in one place per module so Codeforces UI changes are easy to fix.
 - Every write action (create, add to group, schedule) is followed by a **read-back verification**. If what's on Codeforces doesn't match what was intended, the tool reports the mismatch and stops.
 - Write actions always show a **confirmation prompt** first.
@@ -758,6 +836,7 @@ Mashups in a private group are generally **not visible** through public API meth
 | 23:00 has already passed | The start moves to the same time tomorrow. |
 | Create is run before 23:00 | The start is today at the configured time. |
 | Start-time save fails | The contest is already in the group; the link is still printed with a warning. |
+| Codeforces reformats a saved start time | Compared semantically (`Dec/1/2026` = `Dec/01/2026`, `23:00` = `23:00:00`) and re-checked against the group listing before Dajyu warns. |
 | Participant joined after the mashup was created | Included, because registrants are re-fetched on every Check. |
 | Contest creator is not a registrant | Still included via `DAJYU_HANDLE`, so their solves are banned too. |
 | No registrants yet | Check notes it, then fills the contest to the intended problem count; the creator's solves are still banned. |
@@ -798,18 +877,22 @@ npm test
 ```
 
 - `core/` modules are pure and tested without network access.
-- `.env` overrides are tested against a fake environment object.
+- `.env` overrides are tested against a fake environment object, and the `.env` writer is tested against a temp file (comments, quoting, appends, empty clears).
 - The mashup save payload is tested with a fake page, including the empty-problem create used by Create.
+- Back-navigation helpers are unit-tested (`BackError`, the shared `BACK` sentinel).
 - Key test cases:
   - `problemKey` normalises whitespace, case and Unicode.
   - Bans match exact codes; same-title copies match only when their rating also matches.
   - Distinct same-title problems stay separate in the pool; the `used` set prevents duplicate titles within one contest.
-  - `repair()` replaces only banned problems and keeps the original rating and slot order.
-  - No duplicates across slots.
-  - `PoolExhaustedError` is thrown when a rating runs out.
-  - Tag include/exclude filters.
+  - `planCheck` keeps clean problems, replaces solved ones at the same rating, and removes unrequested ratings or surplus slots.
+  - A clean duplicate is preferred over replacing a solved one.
+  - Duplicate settings ratings are treated as separate slots.
+  - Missing ratings are filled, or left empty when `fillMissing` is `false`.
+  - `PoolExhaustedError` is thrown when a rating has no clean problem left.
+  - Settings validation enforces `problemCount === ratings.length`, valid rating steps and a valid start time.
   - `.env` values override the JSON config; empty values keep defaults.
-  - `nextStartAt()` uses today before 23:00 and tomorrow at/after 23:00.
+  - Group names match case-insensitively and fold punctuation.
+  - `nextStartAt()` uses today before the start time and tomorrow at/after it.
   - `formatStartDay()` / `formatStartTime()` match the Codeforces edit form.
 - Browser modules are tested manually against a **throwaway test group**. Don't point development runs at your real group.
 
