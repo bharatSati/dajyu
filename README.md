@@ -923,11 +923,3 @@ npm test
 6. **Keep it small.** No background workers, servers or infrastructure.
 
 ---
-
-## Roadmap
-
-- [ ] Option to ban **attempted** (not just solved) problems
-- [ ] Seeded randomness for reproducible selections (`--seed`)
-- [ ] Headless mode once the session is established
-- [ ] Optional incremental per-handle solve cache to speed up large groups
-- [ ] Export a mashup summary (Markdown) for posting in the group
