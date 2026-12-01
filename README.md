@@ -170,9 +170,9 @@ cp .env.example .env
 ```
 
 ```dotenv
-# .env
-DAJYU_HANDLE=bharatSati
-DAJYU_GROUP=chole_bhature
+# .env — copied from .env.example, then fill in the two required values
+DAJYU_HANDLE=your_cf_handle
+DAJYU_GROUP=your_group_name
 
 DAJYU_PARTICIPANT_SOURCE=registrants
 DAJYU_CHECK_CONTEST=
@@ -185,10 +185,12 @@ DAJYU_MIN_CONTEST_ID=1000
 DAJYU_EXTRA_HANDLES=
 DAJYU_IGNORE_HANDLES=
 
-DAJYU_TITLE_TEMPLATE="Chole_Bhature ({n}) - {date}"
+DAJYU_TITLE_TEMPLATE="Practice Mashup #{n}"
 DAJYU_DURATION_MINUTES=120
 DAJYU_START_TIME=23:00
 ```
+
+`DAJYU_HANDLE` and `DAJYU_GROUP` are the only values you must fill in. Everything else has a working default; see [`.env.example`](.env.example) for the commented template and the advanced overrides.
 
 Only the essentials appear in the **Settings** menu. `DAJYU_CHECK_CONTEST`, `DAJYU_CHECK_FILL_MISSING`, `DAJYU_MIN_CONTEST_ID`, `DAJYU_EXTRA_HANDLES` and `DAJYU_IGNORE_HANDLES` are advanced overrides that stay editable in `.env` / `~/.dajyu/config.json`.
 
@@ -235,7 +237,7 @@ Only the essentials appear in the **Settings** menu. `DAJYU_CHECK_CONTEST`, `DAJ
 | `.env` | `config.json` | Type | Description |
 |---|---|---|---|
 | `DAJYU_HANDLE` | `handle` | string | Your Codeforces handle. Used to verify the browser session and as the `{handle}` title placeholder. |
-| `DAJYU_GROUP` | `groupCode` | string | The group's code from its URL: `codeforces.com/group/<groupCode>`. A group **name** (e.g. `chole_bhature`) is also accepted and resolved to the real code on startup. |
+| `DAJYU_GROUP` | `groupCode` | string | The group's code from its URL: `codeforces.com/group/<groupCode>`. A group **name** (e.g. `my_group_name`) is also accepted and resolved to the real code on startup. |
 | `DAJYU_PARTICIPANT_SOURCE` | `participantSource` | `"registrants"` \| `"groupMembers"` | Who counts as a participant during Check. Defaults to the contest's registrants. The creator (`handle`) is always included on top. |
 | `DAJYU_CHECK_CONTEST` | `check.contest` | string | **Advanced.** Preferred contest. Check always lists the upcoming group contests (latest first, latest selected by default); a configured id/title is pre-selected only if it is still upcoming. |
 | `DAJYU_CHECK_FILL_MISSING` | `check.fillMissing` | boolean | **Advanced.** Fill the contest up to `problemCount` when it has fewer problems. Set `false` to leave missing slots empty. |
@@ -288,7 +290,7 @@ Select **Settings** to change the defaults that live in `.env`:
 ```text
   ▌ ◈ [SETTINGS]  ·  .env defaults
   ▌ Which settings?
-❯ Account & group     bharatSati  ·  chole_bhature
+❯ Account & group     your_cf_handle  ·  your_group_name
   Check fairness      contest registrants
   Problem selection   10 slots  ·  2 excluded tag(s)
   Mashup defaults     120 min  ·  starts 23:00
