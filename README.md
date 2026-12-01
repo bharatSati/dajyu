@@ -117,7 +117,7 @@ The ban hash is rebuilt from scratch on every Check, from the contest's **curren
 ## Installation
 
 ```bash
-git clone <your-repo-url> dajyu
+git clone https://github.com/bharatSati/dajyu.git dajyu
 cd dajyu
 npm install
 npx playwright install chromium   # only needed if Google Chrome is not installed
