@@ -385,13 +385,11 @@ https://codeforces.com/group/<groupCode>/contest/<contestId>
 
 <p align="center">
   <a href="https://github.com/bharatSati/dajyu/raw/main/docs/demo/create_demo.mp4">
-    <img src="https://raw.githubusercontent.com/bharatSati/dajyu/main/docs/demo/create_demo.jpg" alt="Create demo — click to watch" width="900">
+    <img src="https://raw.githubusercontent.com/bharatSati/dajyu/main/docs/demo/create_demo.gif" alt="Create demo — animated preview" width="900">
   </a>
 </p>
 
-<p align="center"><em>▶ <a href="https://github.com/bharatSati/dajyu/raw/main/docs/demo/create_demo.mp4">Watch the Create demo</a> — empty mashup → added to the group → scheduled → shareable link.</em></p>
-
-[Open the Create demo video](https://github.com/bharatSati/dajyu/raw/main/docs/demo/create_demo.mp4)
+<p align="center"><em>Create demo — empty mashup → added to the group → scheduled → shareable link. <a href="https://github.com/bharatSati/dajyu/raw/main/docs/demo/create_demo.mp4">Full-quality MP4</a></em></p>
 
 ### 3. Check Mashups
 
@@ -429,13 +427,11 @@ Check is **idempotent**: running it again after it finished finds nothing left t
 
 <p align="center">
   <a href="https://github.com/bharatSati/dajyu/raw/main/docs/demo/check_demo.mp4">
-    <img src="https://raw.githubusercontent.com/bharatSati/dajyu/main/docs/demo/check_demo.jpg" alt="Check demo — click to watch" width="900">
+    <img src="https://raw.githubusercontent.com/bharatSati/dajyu/main/docs/demo/check_demo.gif" alt="Check demo — animated preview" width="900">
   </a>
 </p>
 
-<p align="center"><em>▶ <a href="https://github.com/bharatSati/dajyu/raw/main/docs/demo/check_demo.mp4">Watch the Check demo</a> — pick an upcoming contest, review the KEEP / REPLACE / REMOVE / ADD plan, then apply.</em></p>
-
-[Open the Check demo video](https://github.com/bharatSati/dajyu/raw/main/docs/demo/check_demo.mp4)
+<p align="center"><em>Check demo — pick an upcoming contest, review the KEEP / REPLACE / REMOVE / ADD plan, then apply. <a href="https://github.com/bharatSati/dajyu/raw/main/docs/demo/check_demo.mp4">Full-quality MP4</a></em></p>
 
 ### 4. Settings
 
@@ -699,7 +695,7 @@ dajyu/
 │   ├── navigation.test.js
 │   └── schedule.test.js
 ├── docs/
-│   ├── demo/                    # Create/Check demo videos and poster frames
+│   ├── demo/                    # Animated GIF previews + full MP4 demos
 │   └── screenshots/             # Main terminal UI screenshot
 ├── .env.example                 # Template for all defaults
 ├── package.json
